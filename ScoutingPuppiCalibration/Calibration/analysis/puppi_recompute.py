@@ -130,13 +130,94 @@ CURRENT_FWD_MIN_NEUTRAL_PT = (1.7, 2.0)
 CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE = (0.08, 0.08)
 
 
-def assign_id(charge, pvAssocQuality):
-    """0=unassociated/neutral (soft alpha path), 1=PV (hard weight=1), 2=PU (hard weight=0)."""
+def pu_tier_rescue_weight_sv(sv_idx):
+    """Binary per-candidate rescue weight (0 or 1) for id==2 (PU-tier)
+    candidates: 1 (full rescue -- routed through the same soft-alpha path as
+    id==0) if the candidate is a genuine secondary-vertex daughter
+    (svIdx>=0, see ScoutingCandidateSVAssociationProducer.cc), else 0 (keep
+    the hard zero). Motivated by check_pu_tier_source.py's finding that
+    ~30% of PU-tier candidates near true b-jets ARE genuine SV daughters,
+    and that they are classified as PU CONFIDENTLY (high dz-significance
+    margin vs the runner-up vertex), not marginally -- i.e. dz-window/margin
+    tuning alone cannot recover this population, only SV-awareness can.
+    """
+    return ak.where(sv_idx >= 0, 1.0, 0.0)
+
+
+def pu_tier_rescue_weight_margin(dzSigToPV, runnerUpDzSig, margin_cap=5.0):
+    """Continuous per-candidate rescue weight in [0,1] for id==2 (PU-tier)
+    candidates, based on how AMBIGUOUS the dz-based PV-vs-PU vertex call
+    was -- a compromise between rescue_pu_tier's all-or-nothing choice.
+
+    margin = runnerUpDzSig - dzSigToPV: how much more compatible the WINNING
+    (assigned) vertex was than the runner-up, in dz-significance units.
+    margin<=0 (a near-tie between the two best vertices) -> weight=1 (treat
+    as fully as ambiguous as an id==0 candidate); margin>=margin_cap
+    (confident, well-separated call) -> weight=0 (keep the hard zero);
+    linear ramp in between. Candidates with no valid runner-up (single
+    reconstructed vertex that event, margin undefined/NaN) get weight=0 --
+    i.e. no rescue, matching production's existing behavior for those events
+    since there's no genuine ambiguity to hedge against.
+    """
+    margin = runnerUpDzSig - dzSigToPV
+    frac = 1.0 - margin / margin_cap
+    frac = ak.where(frac < 0.0, 0.0, frac)
+    frac = ak.where(frac > 1.0, 1.0, frac)
+    frac = ak.where(np.isnan(margin), 0.0, frac)
+    return frac
+
+
+def lookup_eta_binned(abs_eta, eta_edges, values):
+    """Step-function lookup: values[i] for eta_edges[i] <= |eta| < eta_edges[i+1],
+    len(eta_edges) == len(values)+1, edges ascending. |eta| below eta_edges[0]
+    or at/above eta_edges[-1] clips to the nearest bin's value (values[0] /
+    values[-1] respectively) rather than erroring -- callers should choose
+    edges that already span the full region of interest (e.g. central's
+    [0, 2.5]) so clipping is a no-op in practice.
+
+    This is the SAME mechanism PuppiAlgo.h/.cc already use internally for
+    the stock central/forward split and the existing 2-sub-bin forward
+    region (fEtaMin/fEtaMax are std::vector<double>, matched against |eta| --
+    PuppiContainer.cc: "std::abs(iEta) >= algo.etaMin(i1) && ... < etaMax(i1)")
+    -- extending the CENTRAL block to N eta bins this way requires NO C++
+    changes, only a richer algos[0] PSet (etaMin/etaMax/MedEtaSF/RMSEtaSF/
+    MinNeutralPt/MinNeutralPtSlope all becoming length-N cms.vdouble lists
+    instead of the implicit length-1 default) -- see derive_eta_calibration.py
+    for how per-bin values are derived, and scoutingPuppiCalibration_cff.py's
+    _applyVariantParams for how to wire a validated profile into production.
+    """
+    out = ak.full_like(abs_eta, values[0], dtype=np.float64)
+    for i in range(1, len(values)):
+        out = ak.where(abs_eta >= eta_edges[i], values[i], out)
+    return out
+
+
+def assign_id(charge, pvAssocQuality, pt=None, ptMaxCharged=-1.0):
+    """0=unassociated/neutral (soft alpha path), 1=PV (hard weight=1), 2=PU (hard weight=0).
+
+    ptMaxCharged (PuppiProducer.cc's fPtMaxCharged, v15-style protection --
+    see variants.py's chargedV15* comments): when >0, an "unassociated"
+    charged candidate (quality==0, would otherwise stay id=0/soft-alpha-path)
+    with pt>ptMaxCharged is force-promoted to id=1 (hard LV keep) instead --
+    PuppiProducer.cc:227-229 ("Unassociated" branch: "if ((fPtMaxCharged > 0)
+    && (pReco.pt > fPtMaxCharged)) pReco.id = 1;"). Only variants with
+    ptMaxCharged configured (chargedV15/chargedV15TrackMatched/
+    chargedV15Calibrated/chargedV15TrackMatchedCalibrated in variants.py) hit
+    this; default -1 (off) exactly reproduces the pre-v15-patch behavior
+    every other variant (nominal/optimized/vtxAssocTrackMatched/v5-v6 data)
+    still uses. Note PU-associated (quality==5) candidates get NO such
+    rescue post-v15-patch (see PuppiProducer.cc's own comment: proxy-truth
+    calibration found that population ~99.9-100% genuinely PU at any pT) --
+    only the unassociated bucket's override applies.
+    """
     id_ = ak.zeros_like(charge, dtype=np.int32)
     charged = charge != 0
     id_ = ak.where(charged & (pvAssocQuality == PV_QUALITY_PV), 1, id_)
     id_ = ak.where(charged & (pvAssocQuality == PV_QUALITY_PU), 2, id_)
     # everything else (charge==0, or charged+quality==0/anything unrecognized) stays id=0
+    if ptMaxCharged is not None and ptMaxCharged > 0 and pt is not None:
+        unassociated = charged & (pvAssocQuality == PV_QUALITY_UNASSOCIATED)
+        id_ = ak.where(unassociated & (pt > ptMaxCharged), 1, id_)
     return id_
 
 
@@ -144,24 +225,103 @@ def recompute_weight(pt, eta, charge, pdgId, pvAssocQuality, rawAlpha, alphaMed,
                       medEtaSF=1.0, rmsEtaSF=1.0, minNeutralPt=0.2, minNeutralPtSlope=0.015,
                       fwd_medEtaSF=CURRENT_FWD_MED_SF[0], fwd_rmsEtaSF=CURRENT_FWD_RMS_SF[0],
                       fwd_minNeutralPt=CURRENT_FWD_MIN_NEUTRAL_PT[0],
-                      fwd_minNeutralPtSlope=CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE[0]):
-    """Vectorized (awkward-array-safe) reproduction of the stored PUPPI
-    weight for BOTH the central and forward eta regions, for arbitrary
-    hypothetical (medEtaSF, rmsEtaSF, minNeutralPt, minNeutralPtSlope) in
-    the central region and (fwd_medEtaSF, fwd_rmsEtaSF, fwd_minNeutralPt,
-    fwd_minNeutralPtSlope) in the forward region (applied uniformly across
-    both forward sub-bins -- see module docstring for why that's fine in
-    practice). Pass the CURRENT production defaults (central: 1.0, 1.0, 0.2,
-    0.015; forward: 0.90, 1.20, 1.7, 0.08) to reproduce puppiWeight_nominal
-    exactly (modulo the nPUProxy approximation noted above) -- these are
-    already every argument's default.
+                      fwd_minNeutralPtSlope=CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE[0],
+                      ptMaxCharged=-1.0, ref_central_medEtaSF=1.0, ref_central_rmsEtaSF=1.0,
+                      rescue_pu_tier=False, pu_tier_rescue_weight=None,
+                      central_eta_edges=None, central_medEtaSF_bins=None,
+                      central_minNeutralPtSlope_bins=None,
+                      ref_central_eta_edges=None, ref_central_medEtaSF_bins=None,
+                      ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=True,
+                      pu_tier_rescue_eta_max=None):
+    """ptMaxCharged: see assign_id -- must match whatever the REFERENCE
+    variant (the one puppiDiagnostics was captured against) actually used,
+    since it changes which candidates the chi2/soft-alpha path even applies
+    to (and, via fNCount, the id==2 PU-reference population every id==0
+    candidate that event is compared against).
+
+    rescue_pu_tier / pu_tier_rescue_weight: an idealized "what if vertex
+    association were perfect (or partially trusted)" ceiling test for id==2
+    (charged, CompatibilityDz/"PU"-tier) candidates -- blends them, by a
+    PER-CANDIDATE weight in [0,1], between the hard weight=0 assign_id would
+    otherwise give them (0 = no rescue, production baseline) and the SAME
+    continuous soft-alpha weight id==0 candidates get (1 = full rescue).
+    pu_tier_rescue_weight, if given, is a jagged float array (same shape as
+    charge) giving that per-candidate blend fraction directly -- e.g.
+    pu_tier_rescue_weight_sv (binary, gated on genuine SV-daughter status)
+    or pu_tier_rescue_weight_margin (continuous, gated on how ambiguous the
+    dz-based vertex call was), both in this module. rescue_pu_tier=True is a
+    shorthand for "rescue weight 1.0 for every id==2 candidate" (the
+    original blanket ceiling test) and is ignored if pu_tier_rescue_weight
+    is given explicitly.
+
+    Deliberately blends the WEIGHT, not the id_ itself -- id_ (and hence
+    has_pu_ref / the chi2 reference population) is always computed from the
+    TRUE, unmodified classification. Rescuing candidates on the INPUT side
+    instead (e.g. by overwriting pvAssocQuality before calling assign_id)
+    wipes out the PU reference population and trips PuppiAlgo::compute()'s
+    fNCount==0 fallback (soft_w=1 for every id==0 candidate, EVERYWHERE in
+    the event), which is a much bigger, unintended change ("PUPPI
+    effectively off" for that event) than the intended one (only rescuing
+    specific misclassified candidates while leaving the algorithm's PU/LV
+    discrimination for everyone else intact).
+
+    ref_central_medEtaSF/ref_central_rmsEtaSF: the central-region MedEtaSF/
+    RMSEtaSF the reference variant's OWN PuppiAlgo instance was configured
+    with (PuppiAlgo.cc: fMedian_perEta = fMedian*fMedEtaSF, i.e. the exposed
+    alphaMed/alphaRms diagnostics are already scaled by these -- see
+    _addPuppiAlphaDiagnostics's docstring in scoutingPuppiCalibration_cff.py).
+    Must be un-scaled by the ACTUAL captured value before re-scaling by a
+    hypothetical new one, not always 1.0 -- e.g. v9-v13 CRAB output all used
+    referenceVariant="optimized"/a chargedV15* variant, whose central
+    MedEtaSF is 0.5, not the PF-default 1.0 v5/v6 data (referenceVariant=
+    "nominal") was captured under. Defaults to 1.0 for backward compatibility
+    with v5/v6-era callers.
 
     Requires v6+ candidate data (correct per-region rawAlpha) -- on v5 data,
     forward candidates' rawAlpha is meaningless (always the central block's
     value), so any forward-region result from this function on v5 input is
     garbage.
+
+    central_eta_edges/central_medEtaSF_bins/central_minNeutralPtSlope_bins:
+    finer |eta| segmentation WITHIN the central region (2026-08-14, user
+    request) -- e.g. an eta-dependent tracking-efficiency-driven degradation
+    the flat central_MedEtaSF=0.6 "final" tune doesn't correct for (see
+    lookup_eta_binned's docstring for the mechanism). When given, these
+    override the scalar medEtaSF/minNeutralPtSlope for CENTRAL candidates
+    only (forward is untouched, still governed by fwd_medEtaSF/
+    fwd_minNeutralPtSlope as before) -- central_eta_edges is a length-N+1
+    ascending list of |eta| bin edges spanning [0, 2.5] and the two _bins
+    lists are length-N per-bin values. ref_central_medEtaSF/
+    ref_central_rmsEtaSF are still used UNSCALED as before (a single value,
+    since the diagnostics being un-scaled were captured under a flat
+    central SF regardless of what new eta-segmented profile is being
+    tested here).
+
+    ref_central_eta_edges/ref_central_medEtaSF_bins (2026-10-29): for a
+    reference variant that itself had an eta-segmented central MedEtaSF
+    (finalEtaCalibrated, ptMax4 -- v16+ productions), the stored alphaMed of a
+    central candidate is scaled by ITS OWN |eta| bin's MedEtaSF
+    (PuppiAlgo::fixAlgoEtaBin -> cur_Med = fMedian_perEta[0][i_eta]), so the
+    un-scaling must be per bin too; these override ref_central_medEtaSF.
+
+    ptMaxNeutrals/ptMaxNeutralsStartSlope: PuppiContainer's high-pT neutral
+    protection (id==0, not protected photons: weight raised to at least
+    (pt-start)/(ptMaxNeutrals-start)); stock Puppi_cff uses 200/20. None
+    (default) leaves it unmodeled, as all callers before 2026-10-29 did.
+
+    floor_rescued_pu_tier: whether the neutral-pt floor also applies to
+    id==2 candidates with a nonzero rescue weight. PuppiContainer.cc applies
+    it to id==0 only; True (default) keeps this tool's earlier behavior, False
+    matches production.
+
+    pu_tier_rescue_eta_max: no PU-tier rescue at |eta| >= this value. In
+    production the rescue never acts at |eta| >= EtaMaxExtrap (2.0):
+    PuppiContainer::getRMSAvg only computes alpha for id==1/2 candidates below
+    it (alpha=-1 above, so chi2 weight 0) -- verified on v20 QCD, 99.4% of the
+    rescue candidates at 2.0<|eta|<2.5 have stored weight 0, none below. None
+    (default) rescues everywhere, like this tool did before 2026-10-29.
     """
-    id_ = assign_id(charge, pvAssocQuality)
+    id_ = assign_id(charge, pvAssocQuality, pt=pt, ptMaxCharged=ptMaxCharged)
 
     abs_eta = np.abs(eta)
     is_central = abs_eta < ETA_MAX_PHOTONS  # 2.5
@@ -169,11 +329,20 @@ def recompute_weight(pt, eta, charge, pdgId, pvAssocQuality, rawAlpha, alphaMed,
 
     # UN-scale alphaMed/alphaRms by whatever SF is CURRENTLY baked into the
     # stored value for this candidate's region, then re-scale by the
-    # hypothetical new SF. Central's current SF is 1.0 (no-op un-scale, kept
-    # for symmetry/clarity).
-    current_med_sf = ak.where(is_central, 1.0, ak.where(is_fwd2, CURRENT_FWD_MED_SF[1], CURRENT_FWD_MED_SF[0]))
-    current_rms_sf = ak.where(is_central, 1.0, ak.where(is_fwd2, CURRENT_FWD_RMS_SF[1], CURRENT_FWD_RMS_SF[0]))
-    new_med_sf = ak.where(is_central, medEtaSF, fwd_medEtaSF)
+    # hypothetical new SF. Central's current SF defaults to 1.0 (v5/v6
+    # no-op) but must be overridden via ref_central_medEtaSF/
+    # ref_central_rmsEtaSF for v9+ data -- see docstring above.
+    if ref_central_eta_edges is not None and ref_central_medEtaSF_bins is not None:
+        ref_central_med_sf = lookup_eta_binned(abs_eta, ref_central_eta_edges, ref_central_medEtaSF_bins)
+    else:
+        ref_central_med_sf = ref_central_medEtaSF
+    current_med_sf = ak.where(is_central, ref_central_med_sf, ak.where(is_fwd2, CURRENT_FWD_MED_SF[1], CURRENT_FWD_MED_SF[0]))
+    current_rms_sf = ak.where(is_central, ref_central_rmsEtaSF, ak.where(is_fwd2, CURRENT_FWD_RMS_SF[1], CURRENT_FWD_RMS_SF[0]))
+    if central_eta_edges is not None and central_medEtaSF_bins is not None:
+        central_new_med_sf = lookup_eta_binned(abs_eta, central_eta_edges, central_medEtaSF_bins)
+    else:
+        central_new_med_sf = medEtaSF
+    new_med_sf = ak.where(is_central, central_new_med_sf, fwd_medEtaSF)
     new_rms_sf = ak.where(is_central, rmsEtaSF, fwd_rmsEtaSF)
 
     med = (alphaMed / current_med_sf) * new_med_sf
@@ -196,16 +365,35 @@ def recompute_weight(pt, eta, charge, pdgId, pvAssocQuality, rawAlpha, alphaMed,
     has_pu_ref_c = ak.broadcast_arrays(has_pu_ref, pt)[0]
     soft_w = ak.where(has_pu_ref_c, soft_w, 1.0)
 
-    weight = ak.where(id_ == 1, 1.0, ak.where(id_ == 2, 0.0, soft_w))
+    if pu_tier_rescue_weight is not None:
+        rescue_w = pu_tier_rescue_weight
+    elif rescue_pu_tier:
+        rescue_w = ak.ones_like(soft_w)
+    else:
+        rescue_w = ak.zeros_like(soft_w)
+    if pu_tier_rescue_eta_max is not None:
+        rescue_w = ak.where(abs_eta < pu_tier_rescue_eta_max, rescue_w, 0.0)
+
+    id2_weight = rescue_w * soft_w  # 0 -> hard-zeroed (production baseline), 1 -> full soft_w
+    weight = ak.where(id_ == 1, 1.0, ak.where(id_ == 2, id2_weight, soft_w))
+    floor_gate = (id_ == 0) | ((id_ == 2) & (rescue_w > 0)) if floor_rescued_pu_tier else (id_ == 0)
 
     region_minNeutralPt = ak.where(is_central, minNeutralPt, fwd_minNeutralPt)
-    region_minNeutralPtSlope = ak.where(is_central, minNeutralPtSlope, fwd_minNeutralPtSlope)
+    if central_eta_edges is not None and central_minNeutralPtSlope_bins is not None:
+        central_new_slope = lookup_eta_binned(abs_eta, central_eta_edges, central_minNeutralPtSlope_bins)
+    else:
+        central_new_slope = minNeutralPtSlope
+    region_minNeutralPtSlope = ak.where(is_central, central_new_slope, fwd_minNeutralPtSlope)
     neutralPtCut = region_minNeutralPt + region_minNeutralPtSlope * nPUProxy
-    below_floor = (weight * pt < neutralPtCut) & (id_ == 0)
+    below_floor = (weight * pt < neutralPtCut) & floor_gate
     weight = ak.where(below_floor, 0.0, weight)
 
     is_photon_protected = (np.abs(pdgId) == 22) & (np.abs(eta) < ETA_MAX_PHOTONS) & (pt > PT_MAX_PHOTONS)
     weight = ak.where(is_photon_protected, 1.0, weight)
+    if ptMaxNeutrals is not None:
+        ramp = (pt - ptMaxNeutralsStartSlope) / (ptMaxNeutrals - ptMaxNeutralsStartSlope)
+        protected_w = ak.where(ramp > weight, ak.where(ramp < 1.0, ramp, 1.0), weight)
+        weight = ak.where(~is_photon_protected & (id_ == 0), protected_w, weight)
 
     weight = ak.where(weight < MIN_PUPPI_WEIGHT, 0.0, weight)
     return weight

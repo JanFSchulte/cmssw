@@ -35,6 +35,7 @@ private:
                  std::vector<PuppiCandidate> const &iConstits,
                  std::vector<PuppiCandidate> const &iParticles,
                  std::vector<PuppiCandidate> const &iChargeParticles,
+                 std::vector<RecoObj> const &iRecoObjects,
                  std::vector<double> &oVals);
   std::vector<double> getRawAlphas(int iOpt,
                                    std::vector<PuppiCandidate> const &iConstits,

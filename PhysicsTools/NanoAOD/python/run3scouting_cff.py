@@ -376,6 +376,14 @@ scoutingMETTable = cms.EDProducer("GlobalVariablesTableProducer",
     ),
 )
 
+# Scouting Rho
+scoutingRhoTable = cms.EDProducer("GlobalVariablesTableProducer",
+    name = cms.string("ScoutingRho"),
+    variables = cms.PSet(
+        fixedGridRhoFastjetAll = ExtVar(cms.InputTag("hltScoutingPFPacker", "rho"), "double", doc = "rho from all scouting PF Candidates, used e.g. for JECs" ),
+    ),
+)
+
 ####################################
 ##### Scouting Derived Objects #####
 ####################################

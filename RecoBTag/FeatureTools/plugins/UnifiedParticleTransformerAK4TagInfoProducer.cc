@@ -10,6 +10,7 @@
 #include "FWCore/Utilities/interface/ESGetToken.h"
 
 #include "DataFormats/PatCandidates/interface/Jet.h"
+#include "DataFormats/PatCandidates/interface/JetCorrFactors.h"
 #include "DataFormats/PatCandidates/interface/PackedCandidate.h"
 
 #include "DataFormats/BTauReco/interface/ShallowTagInfo.h"
@@ -95,10 +96,12 @@ private:
   edm::EDGetTokenT<edm::Association<VertexCollection>> pvas_token_;
   const edm::EDGetTokenT<edm::View<reco::Candidate>> candidateToken_;
   const edm::ESGetToken<TransientTrackBuilder, TransientTrackRecord> track_builder_token_;
+  edm::EDGetTokenT<edm::ValueMap<pat::JetCorrFactors>> jet_corr_factors_token_;
   bool use_puppi_value_map_;
   bool use_losttracks_;
   bool use_pvasq_value_map_;
   bool use_unsubjet_map_;
+  bool use_jet_corr_factors_;
 
   const bool fallback_puppi_weight_;
   const bool fallback_vertex_association_;
@@ -107,6 +110,7 @@ private:
 
   const double min_jet_pt_;
   const double max_jet_eta_;
+  const double min_corrected_jet_pt_;
 };
 
 UnifiedParticleTransformerAK4TagInfoProducer::UnifiedParticleTransformerAK4TagInfoProducer(
@@ -128,12 +132,20 @@ UnifiedParticleTransformerAK4TagInfoProducer::UnifiedParticleTransformerAK4TagIn
       use_losttracks_(false),
       use_pvasq_value_map_(false),
       use_unsubjet_map_(false),
+      use_jet_corr_factors_(false),
       fallback_puppi_weight_(iConfig.getParameter<bool>("fallback_puppi_weight")),
       fallback_vertex_association_(iConfig.getParameter<bool>("fallback_vertex_association")),
       is_weighted_jet_(iConfig.getParameter<bool>("is_weighted_jet")),
       min_jet_pt_(iConfig.getParameter<double>("min_jet_pt")),
-      max_jet_eta_(iConfig.getParameter<double>("max_jet_eta")) {
+      max_jet_eta_(iConfig.getParameter<double>("max_jet_eta")),
+      min_corrected_jet_pt_(iConfig.getParameter<double>("min_corrected_jet_pt")) {
   produces<UnifiedParticleTransformerAK4TagInfoCollection>();
+
+  const auto& jet_corr_factors_tag = iConfig.getParameter<edm::InputTag>("jet_corr_factors");
+  if (!jet_corr_factors_tag.label().empty()) {
+    jet_corr_factors_token_ = consumes<edm::ValueMap<pat::JetCorrFactors>>(jet_corr_factors_tag);
+    use_jet_corr_factors_ = true;
+  }
 
   const auto& puppi_value_map_tag = iConfig.getParameter<edm::InputTag>("puppi_value_map");
   if (!puppi_value_map_tag.label().empty()) {
@@ -194,6 +206,12 @@ void UnifiedParticleTransformerAK4TagInfoProducer::fillDescriptions(edm::Configu
   desc.add<bool>("is_weighted_jet", false);
   desc.add<double>("min_jet_pt", 0.0);
   desc.add<double>("max_jet_eta", 2.5);
+  desc.add<edm::InputTag>("jet_corr_factors", edm::InputTag(""))
+      ->setComment(
+          "Optional ValueMap<pat::JetCorrFactors> keyed to 'jets' (e.g. a patJetCorrFactors module). If set, "
+          "tag infos are only filled for jets whose corrected pt, at the level PATJetProducer initializes the "
+          "pat::Jet to (L2L3Residual, else L3Absolute), is at least min_corrected_jet_pt.");
+  desc.add<double>("min_corrected_jet_pt", 0.0)->setComment("Only used if jet_corr_factors is set.");
   descriptions.add("pfUnifiedParticleTransformerAK4TagInfos", desc);
 }
 
@@ -243,6 +261,10 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
   if (scouting_) {
     iEvent.getByToken(quality_map_token_, quality_value_map);
   }
+  edm::Handle<edm::ValueMap<pat::JetCorrFactors>> jet_corr_factors;
+  if (use_jet_corr_factors_) {
+    iEvent.getByToken(jet_corr_factors_token_, jet_corr_factors);
+  }
 
 
   edm::ESHandle<TransientTrackBuilder> track_builder = iSetup.getHandle(track_builder_token_);
@@ -260,6 +282,17 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
     }
     // dynamical casting to pointers, null if not possible
     edm::RefToBase<reco::Jet> jet_ref(jets, jet_n);
+    if (use_jet_corr_factors_ && features.is_filled) {
+      // same level choice as PATJetProducer, so this is the pt the pat::Jet will carry
+      const auto& jcf = (*jet_corr_factors)[jet_ref];
+      int jec_level = jcf.jecLevel("L2L3Residual");
+      if (jec_level < 0)
+        jec_level = jcf.jecLevel("L3Absolute");
+      const double corrected_pt = jec_level < 0 ? jet.pt() : jcf.correction(jec_level) * jet.pt();
+      if (corrected_pt < min_corrected_jet_pt_) {
+        features.is_filled = false;
+      }
+    }
     const auto& unsubJet =
         (use_unsubjet_map_ && (*unsubjet_map)[jet_ref].isNonnull()) ? *(*unsubjet_map)[jet_ref] : jet;
     const auto* pf_jet = dynamic_cast<const reco::PFJet*>(&unsubJet);

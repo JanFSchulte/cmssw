@@ -74,7 +74,8 @@
 #include "FWCore/ParameterSet/interface/ParameterSetDescription.h"
 
 #include "DataFormats/Common/interface/ValueMap.h"
-#include "DataFormats/ParticleFlowCandidate/interface/PFCandidate.h"
+#include "DataFormats/Common/interface/View.h"
+#include "DataFormats/Candidate/interface/Candidate.h"
 
 class PuppiRawAlphaToValueMapProducer : public edm::stream::EDProducer<> {
 public:
@@ -86,7 +87,15 @@ public:
 private:
   void produce(edm::Event&, const edm::EventSetup&) override;
 
-  const edm::EDGetTokenT<reco::PFCandidateCollection> candToken_;
+  // edm::View<reco::Candidate>, not a concrete collection type: this
+  // producer is reused for BOTH scouting candidates (reco::PFCandidate,
+  // clonePackedCands=False upstream) and genuine offline MiniAOD candidates
+  // (pat::PackedCandidate, clonePackedCands=True upstream) -- both derive
+  // from reco::Candidate, and the code below only ever calls .size()/
+  // [i].eta() on candHandle, so the generic base view is sufficient and the
+  // framework resolves it transparently regardless of the concrete product
+  // type (2026-08-14, added for the offline PUPPI comparison).
+  const edm::EDGetTokenT<edm::View<reco::Candidate>> candToken_;
   const edm::EDGetTokenT<std::vector<double>> rawAlphasToken_;
   const edm::EDGetTokenT<std::vector<double>> alphasMedToken_;
   const edm::EDGetTokenT<std::vector<double>> alphasRmsToken_;
@@ -94,7 +103,7 @@ private:
 };
 
 PuppiRawAlphaToValueMapProducer::PuppiRawAlphaToValueMapProducer(const edm::ParameterSet& iConfig)
-    : candToken_(consumes<reco::PFCandidateCollection>(iConfig.getParameter<edm::InputTag>("candidates"))),
+    : candToken_(consumes<edm::View<reco::Candidate>>(iConfig.getParameter<edm::InputTag>("candidates"))),
       rawAlphasToken_(consumes<std::vector<double>>(iConfig.getParameter<edm::InputTag>("rawAlphas"))),
       alphasMedToken_(consumes<std::vector<double>>(iConfig.getParameter<edm::InputTag>("alphasMed"))),
       alphasRmsToken_(consumes<std::vector<double>>(iConfig.getParameter<edm::InputTag>("alphasRms"))),

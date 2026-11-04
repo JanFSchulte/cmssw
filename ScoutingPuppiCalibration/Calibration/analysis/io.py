@@ -41,7 +41,7 @@ def _jet_branch_names(tree, prefix):
     return names
 
 
-def load_jets(files, collection_name, step_size="100 MB", genjet_idx_branch=None):
+def load_jets(files, collection_name, step_size="100 MB", genjet_idx_branch=None, extra_fields=None):
     """Load one jet collection's kinematics + genJetIdx (from *_MCTable) into
     a single awkward record array, aligned by (event, jet) jaggedness.
 
@@ -55,10 +55,16 @@ def load_jets(files, collection_name, step_size="100 MB", genjet_idx_branch=None
     collection, since the two use different pt gates baked into the Var
     expression itself). Pass genjet_idx_branch="genJetAK8Idx" for AK8
     collections; defaults to "genJetIdx" (AK4) for backward compatibility.
+
+    extra_fields (e.g. ["hadronFlavour", "partonFlavour"], also on the
+    *_MCTable, jetMCTable's own columns -- see PhysicsTools/NanoAOD/python/
+    jetMC_cff.py) are loaded and added as sibling columns the same way.
     """
     if genjet_idx_branch is None:
         genjet_idx_branch = "genJetIdx"
     fields = ["pt", "eta", "phi", "mass", "rawFactor", "charge", "nConstituents"]
+    if extra_fields:
+        fields = fields + list(extra_fields)
     branches = ["%s_%s" % (collection_name, f) for f in fields]
     branches.append("%s_%s" % (collection_name, genjet_idx_branch))
     branches.append("Pileup_nTrueInt")
@@ -105,7 +111,8 @@ def load_genjets(files, step_size="100 MB", prefix="GenJet"):
     return ak.Array({f: arrays["%s_%s" % (prefix, f)] for f in fields})
 
 
-def load_candidates(files, variant_names, step_size="100 MB", prefix="ScoutingPuppiCalibCand"):
+def load_candidates(files, variant_names, step_size="100 MB", prefix="ScoutingPuppiCalibCand",
+                     extra_fields=None):
     """ScoutingPuppiCalibCand table: kinematics + pvAssocQuality + every
     variant's puppiWeight, as sibling columns keyed to the same candidate
     index. pvAssocQuality is the caveated ONLINE HLT-vertex proxy, not truth.
@@ -115,9 +122,22 @@ def load_candidates(files, variant_names, step_size="100 MB", prefix="ScoutingPu
     _addImprovedCandidateTable in scoutingPuppiCalibration_cff.py) -- a
     different product instance, so its own pvAssocQuality/puppiWeight can't
     live as sibling columns on the main table.
+
+    extra_fields (e.g. ["dzSigToPV", "runnerUpDzSig"], the dz-margin
+    diagnostics wired via _dzDiagnosticExtVars in
+    scoutingPuppiCalibration_cff.py) are loaded and added as sibling columns
+    the same way -- present on all three candidate-table variants (base,
+    improvedVtxAssoc, trackMatchedVtxAssoc). NOTE: svIdx is NOT among these
+    -- it's wired only onto the base ScoutingPuppiCalibCand table (see
+    _addCandidateSVAssociation), so callers loading a different prefix (e.g.
+    the trackMatched table) must join it in separately, positionally, using
+    the established index-alignment fact between these sibling candidate
+    collections (see check_pu_tier_source.py for the pattern).
     """
     fields = ["pt", "eta", "phi", "mass", "charge", "pdgId", "pvAssocQuality",
               "puppiRawAlpha", "puppiAlphaMed", "puppiAlphaRms"]
+    if extra_fields:
+        fields = fields + list(extra_fields)
     branches = ["%s_%s" % (prefix, f) for f in fields]
     branches += ["%s_puppiWeight_%s" % (prefix, v) for v in variant_names]
 

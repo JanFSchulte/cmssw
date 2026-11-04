@@ -126,6 +126,7 @@ void PuppiContainer::getRMSAvg(int iOpt,
                                std::vector<PuppiCandidate> const &iConstits,
                                std::vector<PuppiCandidate> const &iParticles,
                                std::vector<PuppiCandidate> const &iChargedParticles,
+                               std::vector<RecoObj> const &iRecoObjects,
                                std::vector<double> &oVals) {
   for (unsigned int i0 = 0; i0 < iConstits.size(); i0++) {
     //Calculate the Puppi Algo to use
@@ -140,11 +141,15 @@ void PuppiContainer::getRMSAvg(int iOpt,
     double pCone = fPuppiAlgo[pPupId].coneSize(iOpt);
     // compute the Puppi metric:
     //  - calculate goodVar only for candidates that (1) will not be assigned a predefined weight (e.g 0, 1),
-    //    or (2) are required for computations inside puppi-algos (see call to PuppiAlgo::add below)
+    //    or (2) are required for computations inside puppi-algos (see call to PuppiAlgo::add below),
+    //    or (3) are PU-tier (id==2) candidates with a nonzero puTierRescueWeight, whose weight is
+    //    blended toward the chi2 weight at any eta (iConstits is 1:1 with iRecoObjects, see initialize)
     double pVal = -1;
     bool const getsDefaultWgtIfApplyCHS = iConstits[i0].id == 1 or iConstits[i0].id == 2;
+    bool const rescuedPUTier = iConstits[i0].id == 2 and iRecoObjects[i0].puTierRescueWeight > 0;
     if (not((fApplyCHS and getsDefaultWgtIfApplyCHS) or iConstits[i0].id == 3) or
-        (std::abs(iConstits[i0].eta) < fPuppiAlgo[pPupId].etaMaxExtrap() and getsDefaultWgtIfApplyCHS)) {
+        (std::abs(iConstits[i0].eta) < fPuppiAlgo[pPupId].etaMaxExtrap() and getsDefaultWgtIfApplyCHS) or
+        rescuedPUTier) {
       pVal = goodVar(iConstits[i0], pCharged ? iChargedParticles : iParticles, pAlgo, pCone);
     }
     oVals.push_back(pVal);
@@ -265,7 +270,7 @@ PuppiContainer::Weights PuppiContainer::calculatePuppiWeights(const std::vector<
     lNMaxAlgo = std::max(algo.numAlgos(), lNMaxAlgo);
   //Run through all compute mean and RMS
   for (int i0 = 0; i0 < lNMaxAlgo; i0++) {
-    getRMSAvg(i0, pfParticles, pfParticlesForVar, pfParticlesForVarChargedPV, returnValue.puppiAlphas);
+    getRMSAvg(i0, pfParticles, pfParticlesForVar, pfParticlesForVarChargedPV, iRecoObjects, returnValue.puppiAlphas);
   }
   if (fPuppiDiagnostics)
     returnValue.puppiRawAlphas = getRawAlphas(0, pfParticles, pfParticlesForVar, pfParticlesForVarChargedPV);
@@ -304,7 +309,15 @@ PuppiContainer::Weights PuppiContainer::calculatePuppiWeights(const std::vector<
     if (rParticle.id == 1 && fApplyCHS)
       pWeight = 1;
     if (rParticle.id == 2 && fApplyCHS)
-      pWeight = 0;
+      // rParticle.puTierRescueWeight defaults to 0, giving pWeight=0 exactly
+      // as before (the default hard PU-tier zero). A caller that opts into
+      // PuppiProducer's usePUTierRescue can set this per-candidate to blend
+      // toward the SAME chi2-based pWeight this candidate already computed
+      // above (getRMSAvg computes its alpha whenever the rescue weight is
+      // nonzero, also beyond etaMaxExtrap), in proportion to independent
+      // evidence the hard PU classification for this specific candidate may
+      // be wrong.
+      pWeight = rParticle.puTierRescueWeight * pWeight;
     //Apply weight of 1 for leptons if puppiNoLep
     if (rParticle.id == 3)
       pWeight = 1;

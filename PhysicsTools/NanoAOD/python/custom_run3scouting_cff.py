@@ -116,7 +116,7 @@ def prepareScoutingNanoTaskCommon():
     scoutingNanoTaskCommon.add(scoutingMuonTableTask, scoutingMuonDisplacedVertexTableTask)
     scoutingNanoTaskCommon.add(scoutingElectronTableTask)
     scoutingNanoTaskCommon.add(scoutingPrimaryVertexTable)
-    scoutingNanoTaskCommon.add(scoutingMETTable)
+    scoutingNanoTaskCommon.add(scoutingMETTable, scoutingRhoTable)
 
     # Scouting derived objects
     scoutingNanoTaskCommon.add(scoutingFatPFJetReclusterTask)

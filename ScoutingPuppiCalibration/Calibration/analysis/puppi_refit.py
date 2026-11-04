@@ -30,6 +30,9 @@ Scope/caveats (see puppi_recompute.py's docstring for the full derivation):
     approximation; MedEtaSF/RMSEtaSF results do not.
 """
 
+import os
+import time
+
 import awkward as ak
 import numpy as np
 import fastjet
@@ -67,12 +70,14 @@ def _delta_r2(eta1, phi1, eta2, phi2):
     return deta * deta + dphi * dphi
 
 
-def _cluster_event(pt, eta, phi, mass, weight, rho, ptmin=20.0, weight_pt_cut=1e-3, apply_jec=True):
+def _cluster_event(pt, eta, phi, mass, weight, rho, ptmin=10.0, weight_pt_cut=1e-3, apply_jec=True, with_area=False):
+    """with_area=True also returns the jet areas (5th list), e.g. for
+    deriving L1 offsets from raw jets (apply_jec=False)."""
     wpt = pt * weight
     keep = wpt > weight_pt_cut
     n = np.count_nonzero(keep)
     if n == 0:
-        return [], [], [], []
+        return ([], [], [], [], []) if with_area else ([], [], [], [])
     wpt_k = wpt[keep]
     eta_k = eta[keep]
     phi_k = phi[keep]
@@ -88,7 +93,7 @@ def _cluster_event(pt, eta, phi, mass, weight, rho, ptmin=20.0, weight_pt_cut=1e
     # on top and CAN push the stored/corrected pt below 20 for some jets.
     cs = fastjet.ClusterSequenceArea(pjs, _JETDEF, _AREADEF)
     jets = cs.inclusive_jets(ptmin)
-    jpt, jeta, jphi, jmass = [], [], [], []
+    jpt, jeta, jphi, jmass, jarea = [], [], [], [], []
     for j in jets:
         pt_raw, eta_j, phi_j, area_j, mass_raw = j.pt(), j.eta(), j.phi(), j.area(), j.m()
         if phi_j > np.pi:
@@ -103,7 +108,8 @@ def _cluster_event(pt, eta, phi, mass, weight, rho, ptmin=20.0, weight_pt_cut=1e
         jeta.append(eta_j)
         jphi.append(phi_j)
         jmass.append(mass_raw * jec_factor)
-    return jpt, jeta, jphi, jmass
+        jarea.append(area_j)
+    return (jpt, jeta, jphi, jmass, jarea) if with_area else (jpt, jeta, jphi, jmass)
 
 
 def _match_to_gen(jpt, jeta, jphi, gpt, geta, gphi, maxDeltaR=0.4):
@@ -138,7 +144,13 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
                          fwd_medEtaSF=CURRENT_FWD_MED_SF[0], fwd_rmsEtaSF=CURRENT_FWD_RMS_SF[0],
                          fwd_minNeutralPt=CURRENT_FWD_MIN_NEUTRAL_PT[0],
                          fwd_minNeutralPtSlope=CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE[0],
-                         ptmin=20.0, maxDeltaR=0.4, apply_jec=True):
+                         ptMaxCharged=-1.0, ref_central_medEtaSF=1.0, ref_central_rmsEtaSF=1.0,
+                         ptmin=10.0, maxDeltaR=0.4, apply_jec=True, rescue_pu_tier=False,
+                         pu_tier_rescue_weight=None, central_eta_edges=None,
+                         central_medEtaSF_bins=None, central_minNeutralPtSlope_bins=None,
+                         ref_central_eta_edges=None, ref_central_medEtaSF_bins=None,
+                         ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=True,
+                         pu_tier_rescue_eta_max=None, rho_scale=1.0):
     """Returns a jets awkward Array with fields {pt, eta, phi, mass, genJetIdx},
     matching (a subset of) io.load_jets's output shape, so response.py/
     summary.py work unchanged.
@@ -151,6 +163,25 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
     puppiWeight_nominal instead of recomputing them, back when the central
     block was all this pipeline could model; that override is gone now that
     the forward block is modeled too.
+
+    ptMaxCharged/ref_central_medEtaSF/ref_central_rmsEtaSF: pass-through to
+    puppi_recompute.recompute_weight -- see its docstring. Must match the
+    REFERENCE variant the input candidate table's puppiRawAlpha/alphaMed/
+    alphaRms/pvAssocQuality were actually captured against (e.g. v13 data,
+    referenceVariant=chargedV15TrackMatchedCalibrated: ptMaxCharged=35,
+    ref_central_medEtaSF=0.5), not left at the v5/v6-era defaults.
+
+    rescue_pu_tier/pu_tier_rescue_weight: pass-through to
+    puppi_recompute.recompute_weight -- see its docstring for the SV-aware
+    (pu_tier_rescue_weight_sv) and dz-margin (pu_tier_rescue_weight_margin)
+    per-candidate blend-weight helpers.
+
+    ref_central_eta_edges/ref_central_medEtaSF_bins/ptMaxNeutrals/
+    ptMaxNeutralsStartSlope/floor_rescued_pu_tier/pu_tier_rescue_eta_max: pass-through to
+    recompute_weight (eta-segmented reference variants, production C++
+    details). rho_scale multiplies the rho given to the L1FastJet JEC, like
+    production's scaled-rho modules (SCOUTING_PUPPI_L1_RHO_SCALE=0.65 for
+    PUPPI from v19 on).
     """
     pt = cand["pt"]
     eta = cand["eta"]
@@ -178,11 +209,39 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
                                minNeutralPt=minNeutralPt, minNeutralPtSlope=minNeutralPtSlope,
                                fwd_medEtaSF=fwd_medEtaSF, fwd_rmsEtaSF=fwd_rmsEtaSF,
                                fwd_minNeutralPt=fwd_minNeutralPt,
-                               fwd_minNeutralPtSlope=fwd_minNeutralPtSlope)
+                               fwd_minNeutralPtSlope=fwd_minNeutralPtSlope,
+                               ptMaxCharged=ptMaxCharged,
+                               ref_central_medEtaSF=ref_central_medEtaSF,
+                               ref_central_rmsEtaSF=ref_central_rmsEtaSF,
+                               rescue_pu_tier=rescue_pu_tier,
+                               pu_tier_rescue_weight=pu_tier_rescue_weight,
+                               central_eta_edges=central_eta_edges,
+                               central_medEtaSF_bins=central_medEtaSF_bins,
+                               central_minNeutralPtSlope_bins=central_minNeutralPtSlope_bins,
+                               ref_central_eta_edges=ref_central_eta_edges,
+                               ref_central_medEtaSF_bins=ref_central_medEtaSF_bins,
+                               ptMaxNeutrals=ptMaxNeutrals, ptMaxNeutralsStartSlope=ptMaxNeutralsStartSlope,
+                               floor_rescued_pu_tier=floor_rescued_pu_tier,
+                               pu_tier_rescue_eta_max=pu_tier_rescue_eta_max)
 
+    return _recluster_and_match(pt, eta, phi, mass, weight, rho, genjets, ptmin, maxDeltaR, apply_jec,
+                                rho_scale=rho_scale)
+
+
+def _recluster_and_match(pt, eta, phi, mass, weight, rho, genjets, ptmin, maxDeltaR, apply_jec, rho_scale=1.0):
+    """Shared per-event FastJet clustering + gen-matching loop, factored out
+    of refit_and_recluster so refit_and_recluster_plain (trivial weight=1,
+    no PUPPI reweighting at all) can reuse it exactly -- both need the
+    IDENTICAL clustering/JEC/matching code, only the weight array differs.
+    """
     n_events = len(pt)
     out_pt, out_eta, out_phi, out_mass, out_genidx = [], [], [], [], []
+    _progress_every = int(os.environ.get("PUPPI_REFIT_PROGRESS", "0") or "0")
+    _t_start = time.time()
     for ev in range(n_events):
+        if _progress_every and ev % _progress_every == 0:
+            print("  _recluster_and_match: %d/%d events (%.1fs elapsed)" % (ev, n_events, time.time() - _t_start),
+                  flush=True)
         pt_ev = np.asarray(pt[ev])
         if len(pt_ev) == 0:
             out_pt.append([])
@@ -195,7 +254,7 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
         phi_ev = np.asarray(phi[ev])
         mass_ev = np.asarray(mass[ev])
         w_ev = np.asarray(weight[ev])
-        rho_ev = float(rho[ev]) if rho is not None else 0.0
+        rho_ev = rho_scale * float(rho[ev]) if rho is not None else 0.0
         jpt, jeta, jphi, jmass = _cluster_event(pt_ev, eta_ev, phi_ev, mass_ev, w_ev, rho_ev,
                                                  ptmin=ptmin, apply_jec=apply_jec and rho is not None)
 
@@ -221,3 +280,21 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
         "phi": ak.Array(out_phi), "mass": ak.Array(out_mass),
         "genJetIdx": ak.Array(out_genidx),
     })
+
+
+def refit_and_recluster_plain(cand, genjets, rho=None, ptmin=10.0, maxDeltaR=0.4, apply_jec=True, rho_scale=1.0):
+    """Offline reproduction of the PLAIN (un-reweighted, un-CHS'd) AK4
+    collection (customizeForScoutingAK4ReclusteredJets's recoScoutingPFJetRecluster,
+    scoutingToMiniAODDerivedCollections_cff.py) at a hypothetical jetPtMin,
+    to test the 2026-08-14 20->10 floor change without a new production.
+
+    Exactly reproducible offline, unlike CHS: plain jets apply NO candidate
+    weighting or dropping at all (weight=1 for every candidate) -- there is
+    no analogue of PUPPI's chi2 recompute or CHS's particle.vertex()>0 cut
+    to approximate, so this is not an approximation, it's the same physics
+    as production modulo the ptmin choice itself.
+    """
+    pt, eta, phi, mass = cand["pt"], cand["eta"], cand["phi"], cand["mass"]
+    weight = ak.ones_like(pt)
+    return _recluster_and_match(pt, eta, phi, mass, weight, rho, genjets, ptmin, maxDeltaR, apply_jec,
+                                rho_scale=rho_scale)
