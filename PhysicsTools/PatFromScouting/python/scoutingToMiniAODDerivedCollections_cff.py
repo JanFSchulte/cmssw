@@ -520,6 +520,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         scouting = cms.bool(True),
         sort_cand_by_pt = cms.bool(False),
         fix_lt_sorting = cms.bool(True),
+        max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
         vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         losttracks = cms.InputTag("lostTracks", "", pName),
         puppi_value_map = cms.InputTag(''),
@@ -820,6 +821,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         scouting = cms.bool(True),
         sort_cand_by_pt = cms.bool(False),
         fix_lt_sorting = cms.bool(True),
+        max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
         vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         losttracks = cms.InputTag("lostTracks", "", pName),
         puppi_value_map = cms.InputTag(''),

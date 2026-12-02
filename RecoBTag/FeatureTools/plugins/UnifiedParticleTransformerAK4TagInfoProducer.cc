@@ -84,6 +84,7 @@ private:
   const bool scouting_;
   const bool sort_cand_by_pt_;
   const bool fix_lt_sorting_;
+  const unsigned int max_lost_tracks_;
 
   const edm::EDGetTokenT<edm::View<reco::Jet>> jet_token_;
   const edm::EDGetTokenT<VertexCollection> vtx_token_;
@@ -121,6 +122,7 @@ UnifiedParticleTransformerAK4TagInfoProducer::UnifiedParticleTransformerAK4TagIn
       scouting_(iConfig.getParameter<bool>("scouting")),
       sort_cand_by_pt_(iConfig.getParameter<bool>("sort_cand_by_pt")),
       fix_lt_sorting_(iConfig.getParameter<bool>("fix_lt_sorting")),
+      max_lost_tracks_(iConfig.getParameter<unsigned int>("max_lost_tracks")),
       jet_token_(consumes<edm::View<reco::Jet>>(iConfig.getParameter<edm::InputTag>("jets"))),
       vtx_token_(consumes<VertexCollection>(iConfig.getParameter<edm::InputTag>("vertices"))),
       //lt_token_(consumes<edm::View<reco::Candidate>>(iConfig.getParameter<edm::InputTag>("losttracks"))),
@@ -192,6 +194,9 @@ void UnifiedParticleTransformerAK4TagInfoProducer::fillDescriptions(edm::Configu
   desc.add<bool>("scouting", false);
   desc.add<bool>("sort_cand_by_pt", false);
   desc.add<bool>("fix_lt_sorting", true);
+  desc.add<unsigned int>("max_lost_tracks", 5)
+      ->setComment("Maximum number of lost tracks per jet for which features are filled; should match the "
+                   "lost-track input length of the model (5 for the offline UParT, 8 for the scouting UParT)");
   desc.add<edm::InputTag>("vertices", edm::InputTag("offlinePrimaryVertices"));
   desc.add<edm::InputTag>("losttracks", edm::InputTag("lostTracks"));
   desc.add<edm::InputTag>("puppi_value_map", edm::InputTag("puppi"));
@@ -328,7 +333,6 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
       // unsorted reference to sv
       const auto& svs_unsorted = *svs;
       std::vector<reco::CandidatePtr> ltPtrs;
-      static constexpr size_t max_lt_ = 5;
 
       //Adding the lost tracks associated with the jets
       if (use_losttracks_){
@@ -361,7 +365,7 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
 
 	      // sort lt collection
 	      std::sort(lt_sorted.begin(), lt_sorted.end(), btagbtvdeep::SortingClass<std::size_t>::compareByABCInv);
-	      int n_ltcand_ = std::min(lt_sorted.size(), max_lt_);
+	      int n_ltcand_ = std::min(lt_sorted.size(), static_cast<std::size_t>(max_lost_tracks_));
 
 	      std::vector<size_t> lt_sortedindices;
 	      lt_sortedindices = btagbtvdeep::invertSortingVector(lt_sorted);
