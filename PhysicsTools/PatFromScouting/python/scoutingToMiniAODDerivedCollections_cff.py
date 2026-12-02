@@ -151,7 +151,7 @@ def customizeForScoutingLostTracks(process, pName):
         lambdas=cms.InputTag("scoutingV0Candidates","Lambda"),
         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", "%s"%pName),
         originalVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", "%s"%pName),
-        muons = cms.InputTag("slimmedMuons", "", pName),
+        muons = cms.InputTag(""),  # no reco::Muon collection in scouting: skip muon pdgId assignment
         minPt = cms.double(0.95),
         minHits = cms.uint32(8),
         minPixelHits = cms.uint32(1),

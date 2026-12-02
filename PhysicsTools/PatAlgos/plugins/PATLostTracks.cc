@@ -60,7 +60,7 @@ namespace pat {
     const int covarianceVersion_;
     const std::vector<int> covariancePackingSchemas_;
     std::vector<reco::TrackBase::TrackQuality> qualsToAutoAccept_;
-    const edm::EDGetTokenT<reco::MuonCollection> muons_;
+    edm::EDGetTokenT<reco::MuonCollection> muons_;  // uninitialized if "muons" is an empty InputTag
     StringCutObjectSelector<reco::Track, false> passThroughCut_;
     const double maxDzForPrimaryAssignment_;
     const double maxDzSigForPrimaryAssignment_;
@@ -90,7 +90,6 @@ pat::PATLostTracks::PATLostTracks(const edm::ParameterSet& iConfig)
       minPtToStoreLowQualityProps_(iConfig.getParameter<double>("minPtToStoreLowQualityProps")),
       covarianceVersion_(iConfig.getParameter<int>("covarianceVersion")),
       covariancePackingSchemas_(iConfig.getParameter<std::vector<int>>("covariancePackingSchemas")),
-      muons_(mayConsume<reco::MuonCollection>(iConfig.getParameter<edm::InputTag>("muons"))),
       passThroughCut_(iConfig.getParameter<std::string>("passThroughCut")),
       maxDzForPrimaryAssignment_(
           iConfig.getParameter<edm::ParameterSet>("pvAssignment").getParameter<double>("maxDzForPrimaryAssignment")),
@@ -105,6 +104,12 @@ pat::PATLostTracks::PATLostTracks(const edm::ParameterSet& iConfig)
       useLegacySetup_(iConfig.getParameter<bool>("useLegacySetup")),
       xiSelection_(iConfig.getParameter<bool>("xiSelection")),
       xiMassCut_(iConfig.getParameter<double>("xiMassCut")) {
+  // An empty "muons" InputTag disables the muon pdgId assignment (e.g. for inputs without a
+  // reco::Muon collection, such as tracks converted from HLT scouting)
+  const auto& muonTag = iConfig.getParameter<edm::InputTag>("muons");
+  if (!muonTag.label().empty())
+    muons_ = consumes<reco::MuonCollection>(muonTag);
+
   std::vector<std::string> trkQuals(iConfig.getParameter<std::vector<std::string>>("qualsToAutoAccept"));
   std::transform(
       trkQuals.begin(), trkQuals.end(), std::back_inserter(qualsToAutoAccept_), reco::TrackBase::qualityByName);
@@ -140,11 +145,9 @@ void pat::PATLostTracks::produce(edm::StreamID, edm::Event& iEvent, const edm::E
   edm::Handle<reco::VertexCollection> vertices;
   iEvent.getByToken(vertices_, vertices);
 
-
   edm::Handle<reco::MuonCollection> muons;
-  if (false){
-  	iEvent.getByToken(muons_, muons);
-  }
+  if (!muons_.isUninitialized())
+    iEvent.getByToken(muons_, muons);
 
   edm::Handle<reco::VertexCompositeCandidateCollection> kshorts;
   iEvent.getByToken(kshorts_, kshorts);
@@ -289,15 +292,16 @@ void pat::PATLostTracks::addPackedCandidate(std::vector<pat::PackedCandidate>& c
 
   // assign the proper pdgId for tracks that are reconstructed as a muon
   const reco::Muon* muon(nullptr);
-  if (muons.isValid()){
-	  for (auto& mu : *muons) {
-	    if (reco::TrackRef(mu.innerTrack()) == trk) {
-	      id = -13 * trk->charge();
-	      muon = &mu;
-	      break;
-	    }
-	  }
+  if (!muons_.isUninitialized()) {
+    for (auto& mu : *muons) {
+      if (reco::TrackRef(mu.innerTrack()) == trk) {
+        id = -13 * trk->charge();
+        muon = &mu;
+        break;
+      }
+    }
   }
+
   pat::PackedCandidate::LostInnerHits lostHits = pat::PackedCandidate::noLostInnerHits;
   int nlost = trk->hitPattern().numberOfLostHits(reco::HitPattern::MISSING_INNER_HITS);
   if (nlost == 0) {
