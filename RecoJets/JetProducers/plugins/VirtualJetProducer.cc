@@ -283,6 +283,11 @@ void VirtualJetProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSet
     seeds[0] = std::max(runNum_uint, minSeed_ + 3) + 3 * evNum_uint;
     seeds[1] = std::max(runNum_uint, minSeed_ + 5) + 5 * evNum_uint;
     gas.set_random_status(seeds);
+    // The global generator is shared with all modules running concurrently, which can reseed it or draw from
+    // it before the ghosts of this event are generated. For the jet areas, use a generator local to this
+    // clustering instead, seeded the same way (FastJet's thread-safe way of using fixed seeds).
+    if (fjAreaDefinition_)
+      fjAreaDefinition_ = std::make_shared<fastjet::AreaDefinition>(fjAreaDefinition_->with_fixed_seed(seeds));
   }
 
   LogDebug("VirtualJetProducer") << "Entered produce\n";
