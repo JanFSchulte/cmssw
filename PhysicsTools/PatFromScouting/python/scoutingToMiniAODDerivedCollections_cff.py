@@ -1611,6 +1611,11 @@ def customizeForScoutingSortedPrimaryVertices(process, pName, verbose=False):
 
 def customiseScoutingNanoDerived(process, pName):
 
+    # additions to (and slimming of) the standard scouting NanoAOD content
+    from PhysicsTools.PatFromScouting.scoutingNanoExtensions_cff import customiseScoutingNanoExtensions, customiseScoutingNanoSlim
+    process = customiseScoutingNanoExtensions(process)
+    process = customiseScoutingNanoSlim(process)
+
     process = customiseScoutingForStandalone(process)
     process = customizeForScoutingV0s(process, pName)
     process = customizeForScoutingLostTracks(process, pName)
