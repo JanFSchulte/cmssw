@@ -1811,7 +1811,8 @@ def customiseScoutingNanoDerived(process, pName):
         nConstituents = Var("numberOfDaughters()", int, doc="number of particles in the jet"),
     )
     from PhysicsTools.NanoAOD.jetMC_cff import fatJetMCTable, genJetAK8Table
-    if not hasattr(process, "genJetAK8Table"):
+    isMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
+    if isMC and not hasattr(process, "genJetAK8Table"):
         process.genJetAK8Table = genJetAK8Table.clone()
         process.genJetAK8TableTask = cms.Task(process.genJetAK8Table)
         process.scoutingNanoSequence.associate(process.genJetAK8TableTask)
