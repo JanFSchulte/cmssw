@@ -180,6 +180,7 @@ def _addSortedPrimaryVertices(process, pName, params):
     svAssocMod = "scoutingPuppiCalibSVAssoc" + candMod[len("packedPFCandidates"):]
     setattr(process, svAssocMod, cms.EDProducer("ScoutingCandidateSVAssociationProducer",
         candidates = cms.InputTag(candMod, "recoCands", pName),
+        svDaughterCandidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
         secondaryVertices = cms.InputTag("inclusiveCandidateSecondaryVertices", "", pName),
         primaryVertices = cms.InputTag(vtxMod, "", pName),
         dlenMin = cms.double(0.0),
@@ -499,6 +500,7 @@ def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenc
                 if not hasattr(process, svAssocMod):
                     setattr(process, svAssocMod, cms.EDProducer("ScoutingCandidateSVAssociationProducer",
                         candidates = cms.InputTag(candSrcMod, "recoCands", pName),
+                        svDaughterCandidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
                         secondaryVertices = cms.InputTag("inclusiveCandidateSecondaryVertices", "", pName),
                         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
                         dlenMin = cms.double(0.0),
@@ -809,6 +811,7 @@ def customiseForScoutingPuppiWeightEmbedding(process, pName, variant="ptMax4",
                 if not hasattr(process, svAssocMod):
                     setattr(process, svAssocMod, cms.EDProducer("ScoutingCandidateSVAssociationProducer",
                         candidates = cms.InputTag(candSrcMod, "recoCands", pName),
+                        svDaughterCandidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
                         secondaryVertices = cms.InputTag("inclusiveCandidateSecondaryVertices", "", pName),
                         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
                         dlenMin = cms.double(0.0),

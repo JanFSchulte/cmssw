@@ -1035,15 +1035,11 @@ def customizeForScoutingAK4PuppiJets(process, pName):
 
     # PU-tier rescue input: a genuine secondary-vertex daughter is never
     # truly "pileup" even when its dz fails the leading-vertex window -- see
-    # ScoutingCandidateSVAssociationProducer.cc. Must be keyed to
-    # packedPFCandidatesTrackMatchedVtxAssoc:recoCands SPECIFICALLY, not the
-    # base packedPFCandidates -- edm::ValueMap lookup is by (ProductID,
-    # index), not raw index alone, so a base-keyed svIdx can't be reused for
-    # a candidate collection keyed to a different producer instance (caught
-    # by a local cmsRun smoke test, 2026-08-25: "ValueMap: no associated
-    # value for given product and index").
+    # ScoutingCandidateSVAssociationProducer.cc. svIdx is keyed to the candidates PUPPI runs on, while
+    # the SV daughters point into packedPFCandidates:recoCands (index-aligned with them).
     process.scoutingPuppiPUTierRescueSVAssoc = cms.EDProducer("ScoutingCandidateSVAssociationProducer",
         candidates = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "recoCands", pName),
+        svDaughterCandidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
         secondaryVertices = cms.InputTag("inclusiveCandidateSecondaryVertices", "", pName),
         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         dlenMin = cms.double(0.0),

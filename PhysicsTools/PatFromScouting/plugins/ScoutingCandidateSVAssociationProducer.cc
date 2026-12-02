@@ -21,12 +21,13 @@
  * production configuration depends on it.
  *
  * inclusiveCandidateSecondaryVertices' daughters are reco::CandidatePtrs
- * into packedPFCandidates:recoCands directly (TemplatedSecondaryVertexProducer
- * builds reco::VertexCompositePtrCandidate from that exact "tracks" input,
- * see customiseForScoutingSecondaryCandidateVertices), so for a daughter Ptr
- * with the same ProductID as our own candidate handle, Ptr::key() IS the
- * candidate's own index -- no Ptr-vs-Ptr equality scan over every candidate
- * needed, just a direct index write.
+ * into the "tracks" input of the SV reconstruction (packedPFCandidates:recoCands,
+ * see customiseForScoutingSecondaryCandidateVertices), given here as
+ * "svDaughterCandidates". If "candidates" (the collection svIdx is keyed to) is
+ * a different product, it must be index-aligned with it (another non-CHS
+ * Run3ScoutingParticleToPackedCandidateProducer instance on the same scouting
+ * particles): the daughter Ptr key is then used as the candidate index. The
+ * alignment is checked (sizes and the matched candidates' pdgId and pt).
  *
  * "Good" SV selection (dlen/dlenSig cut against the leading PV) and the
  * dlen/dlenSig/pAngle/dxy/dxySig computation mirror PhysicsTools/NanoAOD's
@@ -49,6 +50,7 @@
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
 #include "FWCore/ParameterSet/interface/ParameterSetDescription.h"
+#include "FWCore/Utilities/interface/Exception.h"
 
 #include "DataFormats/Common/interface/ValueMap.h"
 #include "DataFormats/Common/interface/View.h"
@@ -73,6 +75,7 @@ private:
   void produce(edm::Event&, const edm::EventSetup&) override;
 
   const edm::EDGetTokenT<reco::PFCandidateCollection> candToken_;
+  edm::EDGetTokenT<reco::PFCandidateCollection> svDaughterCandToken_;  // uninitialized: same as candToken_
   const edm::EDGetTokenT<edm::View<reco::VertexCompositePtrCandidate>> svToken_;
   const edm::EDGetTokenT<std::vector<reco::Vertex>> pvToken_;
   const double dlenMin_;
@@ -86,6 +89,9 @@ ScoutingCandidateSVAssociationProducer::ScoutingCandidateSVAssociationProducer(c
       pvToken_(consumes<std::vector<reco::Vertex>>(iConfig.getParameter<edm::InputTag>("primaryVertices"))),
       dlenMin_(iConfig.getParameter<double>("dlenMin")),
       dlenSigMin_(iConfig.getParameter<double>("dlenSigMin")) {
+  const auto& svDaughterTag = iConfig.getParameter<edm::InputTag>("svDaughterCandidates");
+  if (!svDaughterTag.label().empty() && svDaughterTag != iConfig.getParameter<edm::InputTag>("candidates"))
+    svDaughterCandToken_ = consumes<reco::PFCandidateCollection>(svDaughterTag);
   produces<edm::ValueMap<int>>("svIdx");
   produces<nanoaod::FlatTable>("svs");
 }
@@ -97,6 +103,16 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
 
   const size_t nCand = candHandle->size();
   std::vector<int> svIdxOut(nCand, -1);
+
+  // collection the SV daughter Ptrs point into, index-aligned with "candidates"
+  auto svDaughterHandle = candHandle;
+  if (!svDaughterCandToken_.isUninitialized()) {
+    svDaughterHandle = iEvent.getHandle(svDaughterCandToken_);
+    if (svDaughterHandle->size() != nCand)
+      throw cms::Exception("LogicError") << "ScoutingCandidateSVAssociationProducer: svDaughterCandidates ("
+                                         << svDaughterHandle->size() << ") and candidates (" << nCand
+                                         << ") are not index-aligned";
+  }
 
   std::vector<float> pt, eta, phi, mass, x, y, z, chi2, ndof, dlen, dlenSig, pAngle, dxy, dxySig;
   std::vector<uint8_t> ntracks;
@@ -135,14 +151,17 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
       dxy.push_back(d2d.value());
       dxySig.push_back(d2d.significance());
 
-      // daughters are reco::CandidatePtrs into packedPFCandidates:recoCands
-      // (see class doc comment) -- for a same-ProductID daughter Ptr, key()
-      // is directly this candidate's own index, no Ptr-equality scan needed.
       for (unsigned int id = 0; id < sv.numberOfDaughters(); ++id) {
         edm::Ptr<reco::Candidate> dPtr = sv.daughterPtr(id);
-        if (dPtr.isNonnull() && dPtr.id() == candHandle.id() && dPtr.key() < nCand) {
-          svIdxOut[dPtr.key()] = goodIdx;
-        }
+        if (dPtr.isNull() || dPtr.id() != svDaughterHandle.id() || dPtr.key() >= nCand)
+          continue;
+        const auto& daughter = (*svDaughterHandle)[dPtr.key()];
+        const auto& cand = (*candHandle)[dPtr.key()];
+        if (daughter.pdgId() != cand.pdgId() || std::abs(daughter.pt() - cand.pt()) > 1e-4f * daughter.pt())
+          throw cms::Exception("LogicError")
+              << "ScoutingCandidateSVAssociationProducer: candidate " << dPtr.key()
+              << " differs between svDaughterCandidates and candidates, the collections are not index-aligned";
+        svIdxOut[dPtr.key()] = goodIdx;
       }
       ++goodIdx;
     }
@@ -175,10 +194,11 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
 
 void ScoutingCandidateSVAssociationProducer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
   edm::ParameterSetDescription desc;
-  desc.add<edm::InputTag>("candidates")
-      ->setComment("packedPFCandidates:recoCands -- must be the SAME product instance/order "
-                   "inclusiveCandidateSecondaryVertices' \"tracks\" source used (see "
-                   "customiseForScoutingSecondaryCandidateVertices), for Ptr::key() to line up.");
+  desc.add<edm::InputTag>("candidates")->setComment("Candidates the svIdx ValueMap is keyed to.");
+  desc.add<edm::InputTag>("svDaughterCandidates", edm::InputTag(""))
+      ->setComment("Candidates the SV daughters point to (the \"tracks\" input of the SV reconstruction), if "
+                   "different from \"candidates\"; must be index-aligned with \"candidates\". Empty: same as "
+                   "\"candidates\".");
   desc.add<edm::InputTag>("secondaryVertices")
       ->setComment("The un-slimmed candidate-based SV collection, e.g. inclusiveCandidateSecondaryVertices "
                    "(reco::VertexCompositePtrCandidate, daughters are CandidatePtrs into \"candidates\" "
