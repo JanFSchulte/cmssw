@@ -182,7 +182,20 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     // useTrackMatchedVertexAssociation_ are enabled.
 
     int pdgId = particle.pdgId();
-    int charge = (pdgId == 22 || pdgId == 130 || pdgId == 1 || pdgId == 2 || pdgId == 0) ? 0 : (pdgId > 0) - (pdgId < 0);
+    // same convention as pat::PackedCandidate::charge(): pdgId 211 has charge +1, while the leptons with
+    // positive pdgId have charge -1 (11 = electron, 13 = muon)
+    int charge = 0;
+    switch (std::abs(pdgId)) {
+      case 211:
+        charge = (pdgId > 0) - (pdgId < 0);
+        break;
+      case 11:
+      case 13:
+        charge = (pdgId < 0) - (pdgId > 0);
+        break;
+      default:
+        break;
+    }
 
     const HepPDT::ParticleData* pdtData = pdt.particle(HepPDT::ParticleID(particle.pdgId()));
     if (!pdtData) {
