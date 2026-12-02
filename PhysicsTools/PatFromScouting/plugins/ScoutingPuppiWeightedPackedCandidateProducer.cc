@@ -81,6 +81,7 @@ private:
   const edm::EDGetTokenT<reco::PFCandidateCollection> puppiWeightCandidatesToken_;
   const edm::EDGetTokenT<edm::ValueMap<int>> puppiWeightCandidatesOrigIdxToken_;
   const edm::EDGetTokenT<edm::ValueMap<float>> puppiWeightsToken_;
+  edm::EDGetTokenT<edm::ValueMap<float>> puppiNoLepWeightsToken_;  // uninitialized: NoLep weight = weight
 };
 
 ScoutingPuppiWeightedPackedCandidateProducer::ScoutingPuppiWeightedPackedCandidateProducer(
@@ -99,6 +100,9 @@ ScoutingPuppiWeightedPackedCandidateProducer::ScoutingPuppiWeightedPackedCandida
       puppiWeightCandidatesOrigIdxToken_(consumes<edm::ValueMap<int>>(
           iConfig.getParameter<edm::InputTag>("puppiWeightCandidatesOrigIdx"))),
       puppiWeightsToken_(consumes<edm::ValueMap<float>>(iConfig.getParameter<edm::InputTag>("puppiWeights"))) {
+  const auto& noLepTag = iConfig.getParameter<edm::InputTag>("puppiNoLepWeights");
+  if (!noLepTag.label().empty())
+    puppiNoLepWeightsToken_ = consumes<edm::ValueMap<float>>(noLepTag);
   produces<pat::PackedCandidateCollection>();
   produces<edm::Association<pat::PackedCandidateCollection>>();
 }
@@ -131,15 +135,22 @@ void ScoutingPuppiWeightedPackedCandidateProducer::produce(edm::StreamID,
   edm::Handle<edm::ValueMap<float>> puppiWeightsHandle;
   iEvent.getByToken(puppiWeightsToken_, puppiWeightsHandle);
 
+  const bool useNoLepWeights = !puppiNoLepWeightsToken_.isUninitialized();
+  edm::Handle<edm::ValueMap<float>> puppiNoLepWeightsHandle;
+  if (useNoLepWeights)
+    iEvent.getByToken(puppiNoLepWeightsToken_, puppiNoLepWeightsHandle);
+
   // Build origIdx -> puppi weight lookup from the (possibly differently-
   // sized/ordered) collection the PUPPI weight was actually computed
   // against.
-  std::unordered_map<int, float> origIdxToWeight;
+  // origIdx -> (weight, NoLep weight)
+  std::unordered_map<int, std::pair<float, float>> origIdxToWeight;
   origIdxToWeight.reserve(puppiWeightCandsHandle->size());
   for (size_t j = 0; j < puppiWeightCandsHandle->size(); ++j) {
     int origIdx = puppiWeightCandsOrigIdxHandle->get(puppiWeightCandsHandle.id(), j);
     float w = puppiWeightsHandle->get(puppiWeightCandsHandle.id(), j);
-    origIdxToWeight.emplace(origIdx, w);
+    float wNoLep = useNoLepWeights ? puppiNoLepWeightsHandle->get(puppiWeightCandsHandle.id(), j) : w;
+    origIdxToWeight.emplace(origIdx, std::make_pair(w, wNoLep));
   }
 
   auto out = std::make_unique<pat::PackedCandidateCollection>();
@@ -160,7 +171,7 @@ void ScoutingPuppiWeightedPackedCandidateProducer::produce(edm::StreamID,
           << "puppiWeightCandidates must be built from a superset of packedCandidates' particles "
           << "(e.g. CHS=False), sharing the same input Run3ScoutingParticle collection.";
     }
-    cand.setPuppiWeight(it->second, cand.puppiWeightNoLep());
+    cand.setPuppiWeight(it->second.first, it->second.second);
     out->push_back(cand);
   }
   auto outHandle = iEvent.put(std::move(out));
@@ -211,8 +222,11 @@ void ScoutingPuppiWeightedPackedCandidateProducer::fillDescriptions(edm::Configu
                    "packedCandidates' particles, e.g. built with CHS=False)");
   desc.add<edm::InputTag>("puppiWeightCandidatesOrigIdx", edm::InputTag("packedPFCandidates", "origIdx"))
       ->setComment("origIdx ValueMap from the same producer instance as puppiWeightCandidates");
-  desc.add<edm::InputTag>("puppiWeights", edm::InputTag("scoutingPuppiFinalEtaCalibrated"))
+  desc.add<edm::InputTag>("puppiWeights", edm::InputTag("scoutingPuppi"))
       ->setComment("edm::ValueMap<float> PUPPI weight, keyed to puppiWeightCandidates");
+  desc.add<edm::InputTag>("puppiNoLepWeights", edm::InputTag(""))
+      ->setComment("Optional edm::ValueMap<float> PUPPI weight without lepton protection (puppiNoLep), keyed to "
+                   "puppiWeightCandidates; if empty, puppiWeightNoLep is set to the puppiWeights value");
   descriptions.addWithDefaultLabel(desc);
 }
 
