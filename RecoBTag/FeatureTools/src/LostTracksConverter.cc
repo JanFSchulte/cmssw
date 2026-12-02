@@ -12,9 +12,6 @@ namespace btagbtvdeep {
                                  LostTracksFeatures& lt_features,
                                  const bool flip,
                                  const float distminpfcandsv) {
-
-
-
     commonCandidateToFeatures(
         c_pf, jet, track_info, isWeightedJet, drminpfcandsv, jetR, puppiw, lt_features, flip, distminpfcandsv);
 
@@ -66,8 +63,6 @@ namespace btagbtvdeep {
       pdgid_ = 7.0;
     }
     lt_features.pdgID = pdgid_;
-
-
   }
   void recoCandidateToFeatures(const reco::PFCandidate* c_pf,
                                const reco::Jet& jet,
@@ -80,40 +75,30 @@ namespace btagbtvdeep {
                                const reco::VertexRef& pv,
                                LostTracksFeatures& lt_features,
                                const bool flip,
-                               const float distminpfcandsv) {
+                               const float distminpfcandsv,
+                               const bool scouting) {
     commonCandidateToFeatures(
         c_pf, jet, track_info, isWeightedJet, drminpfcandsv, jetR, puppiw, lt_features, flip, distminpfcandsv);
 
     lt_features.puppiw = puppiw;
+
     const auto& pseudo_track = (c_pf->bestTrack()) ? *c_pf->bestTrack() : reco::Track();
-    lt_features.chi2 = (c_pf->bestTrack()) ? catch_infs_and_bound(std::floor(pseudo_track.normalizedChi2()), 300, -1, 300) : -1;
     lt_features.quality = quality_from_pfcand(*c_pf);
 
-    lt_features.charge = c_pf->charge();
-
-    int lostHits = 0;
-    int nlost = pseudo_track.hitPattern().numberOfLostHits(reco::HitPattern::MISSING_INNER_HITS);
-    if (nlost == 0) {
-      if (pseudo_track.hitPattern().hasValidHitInPixelLayer(PixelSubdetector::SubDetector::PixelBarrel, 1)) {
-        lostHits = pat::PackedCandidate::validHitInFirstPixelBarrelLayer;
-      }
-    } else {
-      lostHits = (nlost == 1 ? pat::PackedCandidate::oneLostInnerHit : pat::PackedCandidate::moreLostInnerHits);
+    if (!scouting) {
+      lt_features.chi2 = catch_infs_and_bound(std::floor(pseudo_track.normalizedChi2()), 300, -1, 300);
+      return;
     }
-    lostHits = 2; // weird hacks
-    lt_features.lostInnerHits = catch_infs(lostHits, 2);
+
+    // tracks converted from HLT scouting: fill the track-related features as for pat::PackedCandidates
+    lt_features.chi2 =
+        c_pf->bestTrack() ? catch_infs_and_bound(std::floor(pseudo_track.normalizedChi2()), 300, -1, 300) : -1;
+    lt_features.charge = c_pf->charge();
+    // fixed value used for the scouting UParT inputs
+    lt_features.lostInnerHits = 2;
     lt_features.numberOfPixelHits = catch_infs(pseudo_track.hitPattern().numberOfValidPixelHits(), -1);
     lt_features.numberOfStripHits = catch_infs(pseudo_track.hitPattern().stripLayersWithMeasurement(), -1);
-
-    math::XYZPoint pvPosition = pv->position();
-    double dxy = pseudo_track.dxy(pvPosition);
-    double dz  = pseudo_track.dz(pvPosition);	
-
-    //lt_features.dxy = catch_infs(dxy);
-    lt_features.dz = catch_infs(dz);
-    //lt_features.dxysig = c_pf->bestTrack() ? catch_infs(dxy / c_pf->dxyError()) : 0;
-    //lt_features.dzsig = c_pf->bestTrack() ? catch_infs(dz / c_pf->dzError()) : 0;
-
+    lt_features.dz = catch_infs(pseudo_track.dz(pv->position()));
   }
 
 }  // namespace btagbtvdeep

@@ -570,10 +570,7 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
               if (PV_orig.isNonnull())
                 PV = reco::VertexRef(vtxs, PV_orig.key());
             }
-	    int quality = -1;
-	    if (scouting_)
-		quality = (*quality_value_map)[reco_ptr];
-
+            const int quality = scouting_ ? (*quality_value_map)[reco_ptr] : -1;
             btagbtvdeep::recoCandidateToFeatures(reco_cand,
                                                  jet,
                                                  trackinfo,
@@ -582,11 +579,12 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
                                                  static_cast<float>(jet_radius_),
                                                  puppiw,
                                                  pv_ass_quality,
-						 quality,
                                                  PV,
                                                  c_pf_features,
                                                  flip_,
-                                                 distminpfcandsv);
+                                                 distminpfcandsv,
+                                                 scouting_,
+                                                 quality);
           }
         } else {
           // is neutral candidate
@@ -603,8 +601,14 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
                                                    puppiw,
                                                    n_pf_features);
           } else if (reco_cand) {
-            btagbtvdeep::recoCandidateToFeatures(
-                reco_cand, jet, is_weighted_jet_, drminpfcandsv, static_cast<float>(jet_radius_), puppiw, n_pf_features);
+            btagbtvdeep::recoCandidateToFeatures(reco_cand,
+                                                 jet,
+                                                 is_weighted_jet_,
+                                                 drminpfcandsv,
+                                                 static_cast<float>(jet_radius_),
+                                                 puppiw,
+                                                 n_pf_features,
+                                                 scouting_);
           }
         }
       }

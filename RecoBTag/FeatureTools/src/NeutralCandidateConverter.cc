@@ -22,7 +22,8 @@ namespace btagbtvdeep {
                                const float drminpfcandsv,
                                const float jetR,
                                const float puppiw,
-                               NeutralCandidateFeatures& n_pf_features) {
+                               NeutralCandidateFeatures& n_pf_features,
+                               const bool scouting) {
     commonCandidateToFeatures(n_pf, jet, isWeightedJet, drminpfcandsv, jetR, puppiw, n_pf_features);
     n_pf_features.puppiw = puppiw;
 
@@ -30,7 +31,10 @@ namespace btagbtvdeep {
     // otherwise will be different than for PackedCandidates
     // https://github.com/cms-sw/cmssw/blob/master/PhysicsTools/PatAlgos/python/slimming/packedPFCandidates_cfi.py
     if (abs(n_pf->pdgId()) == 1 || abs(n_pf->pdgId()) == 130) {
-      n_pf_features.hadFrac = catch_infs(n_pf->hcalEnergy() / (n_pf->ecalEnergy() + n_pf->hcalEnergy()), 0);
+      n_pf_features.hadFrac = n_pf->hcalEnergy() / (n_pf->ecalEnergy() + n_pf->hcalEnergy());
+      // scouting candidates carry no calorimeter energies (0/0)
+      if (scouting)
+        n_pf_features.hadFrac = catch_infs(n_pf_features.hadFrac, 0);
     } else {
       n_pf_features.hadFrac = 0;
     }

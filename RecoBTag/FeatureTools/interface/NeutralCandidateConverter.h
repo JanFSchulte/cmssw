@@ -25,7 +25,9 @@ namespace btagbtvdeep {
                                const float drminpfcandsv,
                                const float jetR,
                                const float puppiw,
-                               NeutralCandidateFeatures& n_pf_features);
+                               NeutralCandidateFeatures& n_pf_features,
+                               // scouting: candidates converted from HLT scouting particles
+                               const bool scouting = false);
 
   template <typename CandidateType>
   static void commonCandidateToFeatures(const CandidateType* n_pf,

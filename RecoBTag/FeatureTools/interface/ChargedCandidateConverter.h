@@ -94,11 +94,14 @@ namespace btagbtvdeep {
                                const float jetR,
                                const float puppiw,
                                const int pv_ass_quality,
-                               const int quality,
                                const reco::VertexRef& pv,
                                ChargedCandidateFeatures& c_pf_features,
                                const bool flip = false,
-                               const float distminpfcandsv = 0);
+                               const float distminpfcandsv = 0,
+                               // scouting: candidates converted from HLT scouting particles, with
+                               // pv_ass_quality and the track quality (if >= 0) taken as given
+                               const bool scouting = false,
+                               const int quality = -1);
 
 }  // namespace btagbtvdeep
 

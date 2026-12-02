@@ -74,7 +74,9 @@ namespace btagbtvdeep {
                                const reco::VertexRef& pv,
                                LostTracksFeatures& lt_features,
                                const bool flip = false,
-                               const float distminpfcandsv = 0);
+                               const float distminpfcandsv = 0,
+                               // scouting: tracks converted from HLT scouting
+                               const bool scouting = false);
 
 }  // namespace btagbtvdeep
 
