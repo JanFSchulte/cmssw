@@ -1495,17 +1495,6 @@ def customiseScoutingForStandalone(process):
     # Load particle data table (needed for PackedCandidate producer)
     process.load("SimGeneral.HepPDTESSource.pdt_cfi")
 
-    # Handle missing collections gracefully (not all scouting triggers save all objects)
-    # This allows processing datasets where some events don't have egamma, etc.
-    if hasattr(process, 'options'):
-        if not hasattr(process.options, 'TryToContinue'):
-            process.options.TryToContinue = cms.untracked.vstring()
-        process.options.TryToContinue.append('ProductNotFound')
-    else:
-        process.options = cms.untracked.PSet(
-            TryToContinue = cms.untracked.vstring('ProductNotFound')
-        )
-
     process.scoutingNanoSequence += process.scoutingToMiniAODSequence
 
     return process
