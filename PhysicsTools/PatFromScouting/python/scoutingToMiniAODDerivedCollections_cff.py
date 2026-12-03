@@ -20,6 +20,10 @@ from Configuration.ProcessModifiers.unifiedparticleTransformerAK4SonicTriton_cff
 # HT bin, a statistical fluctuation of its lowest-pileup bin).
 SCOUTING_CHS_L1_RHO_SCALE = 0.66
 SCOUTING_PUPPI_L1_RHO_SCALE = 0.67
+# AK8 PUPPI jets (AK8PFHLT payload): not derived separately yet. The scale stands for the fraction of the
+# pileup energy that PUPPI removes, which does not depend on the jet size to first order (the area is part
+# of the offset), so the AK4 value is used until an AK8 derivation is available.
+SCOUTING_PUPPI_AK8_L1_RHO_SCALE = SCOUTING_PUPPI_L1_RHO_SCALE
 
 # Re-rank the scouting vertices and use the re-sorted collection everywhere
 # (customizeForScoutingSortedPrimaryVertices below; CHS and PUPPI since
@@ -236,7 +240,7 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
     from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
     process.scoutingFatPFJetReclusterTracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
         jets = cms.InputTag("recoScoutingFatPFJetRecluster"),
-        coneSize = cms.double(0.4),
+        coneSize = cms.double(0.4),  # as for all jet sizes in PAT (jetTools), used for the jet charge
         tracks = cms.InputTag("scoutingTracks"),
         pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
     )
@@ -1247,16 +1251,20 @@ def customizeForScoutingAK8PuppiJets(process, pName):
         rParam = 0.8,
         jetPtMin = 170.0,
     )
+    process.fixedGridRhoFastjetAllScaledPUPPIAK8 = cms.EDProducer("ScoutingRhoProducer",
+        src = cms.InputTag("fixedGridRhoFastjetAll"),
+        scale = cms.double(SCOUTING_PUPPI_AK8_L1_RHO_SCALE),
+    )
     process.scoutingFatPFJetReclusterPUPPICorrFactors = patJetCorrFactors.clone(
         src = "recoScoutingFatPFJetReclusterPUPPI",
         levels = cms.vstring("L1FastJet", "L2Relative", "L3Absolute", "L2L3Residual"),
         payload = cms.string("AK8PFHLT"),
         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        rho = cms.InputTag("fixedGridRhoFastjetAllScaledPUPPI"),
+        rho = cms.InputTag("fixedGridRhoFastjetAllScaledPUPPIAK8"),
     )
     process.scoutingFatPFJetReclusterPUPPITracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
         jets = cms.InputTag("recoScoutingFatPFJetReclusterPUPPI"),
-        coneSize = cms.double(0.4),
+        coneSize = cms.double(0.4),  # as for all jet sizes in PAT (jetTools), used for the jet charge
         tracks = cms.InputTag("scoutingTracks"),
         pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
     )
@@ -1317,7 +1325,7 @@ def customizeForScoutingAK8PuppiJets(process, pName):
 
     process.scoutingFatPFJetReclusterPUPPITask = cms.Task(
             process.recoScoutingFatPFJetReclusterPUPPI,
-            process.scoutingFatPFJetReclusterPUPPICorrFactors,
+            process.fixedGridRhoFastjetAllScaledPUPPIAK8, process.scoutingFatPFJetReclusterPUPPICorrFactors,
             process.scoutingFatPFJetReclusterPUPPITracksAssociatorAtVertex, process.scoutingFatPFJetReclusterPUPPICharge,
             process.patScoutingFatPFJetReclusterPUPPI,
             process.slimmedJetsAK8PUPPI,

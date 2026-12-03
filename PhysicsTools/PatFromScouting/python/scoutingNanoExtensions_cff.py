@@ -9,7 +9,6 @@ from PhysicsTools.NanoAOD.common_cff import Var, ExtVar, P4Vars
 # Only modules with labels unique to this file are defined at module level, so that the file can be
 # loaded with process.load; generic NanoAOD modules are attached in the customise functions.
 
-from PhysicsTools.NanoAOD.run3scouting_cff import scoutingPFCandidate as _scoutingPFCandidate
 from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets as _ak4PFJets
 from RecoJets.JetProducers.ECF_cff import ecfNbeta1 as _ecfNbeta1
 from RecoJets.JetProducers.nJettinessAdder_cfi import Njettiness as _Njettiness
@@ -172,19 +171,21 @@ scoutingFatPFJetReclusterExtensionMCTask = cms.Task(
 #############################
 # AK8 PFJet Reclustered CHS #
 #############################
-# Charged candidates assigned to a non-leading vertex (Run3ScoutingParticle::vertex() > 0) are dropped
-# before clustering. The GlobalParT tagger is not evaluated: it is trained on non-CHS constituents.
+# Clustered from the same CHS candidates as the AK4 CHS jets of scoutingToMiniAODDerivedCollections_cff
+# (packedPFCandidatesCHS: charged candidates associated to a pileup vertex by the track-matched dz
+# association on the re-sorted vertices are dropped), so this requires customiseScoutingNanoDerived.
+# The GlobalParT tagger is not evaluated: it is trained on non-CHS constituents.
 
-scoutingPFCandidateCHS = _scoutingPFCandidate.clone(CHS = True)
+_ak8CHSCandidates = cms.InputTag("packedPFCandidatesCHS", "recoCands")
 
 scoutingFatPFJetReclusterCHS = _ak4PFJets.clone(
-    src = "scoutingPFCandidateCHS",
+    src = _ak8CHSCandidates,
     rParam = 0.8,
     jetPtMin = 170.0,
 )
 
 scoutingFatPFJetReclusterCHSSoftDrop = _ak4PFJets.clone(
-    src = "scoutingPFCandidateCHS",
+    src = _ak8CHSCandidates,
     rParam = 0.8,
     jetPtMin = 170.0,
     useSoftDrop = cms.bool(True),
@@ -244,7 +245,6 @@ scoutingFatPFJetReclusterCHSTable = cms.EDProducer("SimplePFJetFlatTableProducer
 )
 
 scoutingFatPFJetReclusterCHSTask = cms.Task(
-    scoutingPFCandidateCHS,
     scoutingFatPFJetReclusterCHS,
     scoutingFatPFJetReclusterCHSSoftDrop, scoutingFatPFJetReclusterCHSSoftDropMass,
     scoutingFatPFJetReclusterCHSEcfNbeta1, scoutingFatPFJetReclusterCHSNjettiness,
@@ -308,6 +308,8 @@ def customiseScoutingNanoExtensions(process):
     """AK8 CHS jets and, for MC, gen tables, lepton gen matching and AK8 jet MC truth.
     To be applied after PhysicsTools.NanoAOD.custom_run3scouting_cff.customiseScoutingNano."""
     process.load("PhysicsTools.PatFromScouting.scoutingNanoExtensions_cff")
+    for label in ("scoutingFatPFJetReclusterCHS", "scoutingFatPFJetReclusterCHSSoftDrop"):
+        getattr(process, label).src = cms.InputTag("packedPFCandidatesCHS", "recoCands", process.name_())
     process.scoutingNanoSequence.associate(process.scoutingFatPFJetReclusterCHSTask)
     if not _runOnMC(process):
         return process
@@ -327,7 +329,9 @@ def customiseScoutingNanoExtensions(process):
         patJetPartonsNano = patJetPartonsNano,
         genJetFlavourAssociation = genJetFlavourAssociation,
         genJetFlavourTable = genJetFlavourTable,
-        # GenJetAK8 filled from the same pt>100 selection that genJetAK8Idx refers to
+        # GenJetAK8 filled from the same pt>100 selection that genJetAK8Idx refers to. The flavour
+        # association keeps running on all slimmedGenJetsAK8 (as in the standard NanoAOD): the flavour
+        # table matches its jets to the association by deltaR, not by index, so this is consistent.
         genJetAK8Table = genJetAK8Table.clone(src = "genJetsAK8ForMatch", cut = ""),
         genJetAK8FlavourAssociation = genJetAK8FlavourAssociation,
         genJetAK8FlavourTable = genJetAK8FlavourTable.clone(src = "genJetsAK8ForMatch", cut = ""),
@@ -393,8 +397,11 @@ def customiseScoutingNanoSlim(process):
     return process
 
 # For samples without a top/W/Z truth chain (e.g. multijet QCD): every jet's topWCategory becomes "Others".
+# Hadronically decaying W/Z bosons not from a top (e.g. in W+jets or VV) are categorised as W-merged/Z-merged
+# by default, so this is only meant for samples without such bosons.
 def setScoutingFatJetTopWCategoryAsBackground(process):
-    process.scoutingFatPFJetReclusterTopWCategory.applyTopWMerging = False
+    for label in ("scoutingFatPFJetReclusterTopWCategory", "scoutingFatPFJetReclusterCHSTopWCategory"):
+        getattr(process, label).applyTopWMerging = False
     return process
 
 # For samples without a resonance decay chain (e.g. multijet QCD): every jet's gloParTCategory becomes "QCD".
