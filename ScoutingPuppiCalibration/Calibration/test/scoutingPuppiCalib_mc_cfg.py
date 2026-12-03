@@ -32,7 +32,7 @@ options.outputFile = 'scouting_puppi_calib.root'
 # to rescan the neutral-region parameters against the corrected charged-
 # particle treatment, which the v5/v6 "optimized" scan was never done
 # against (that scan predates the v15 charged-handling patches entirely).
-options.register('referenceVariant', 'optimized', VarParsing.VarParsing.multiplicity.singleton,
+options.register('referenceVariant', 'ptMax4', VarParsing.VarParsing.multiplicity.singleton,
                   VarParsing.VarParsing.varType.string, 'referenceVariant for puppiDiagnostics')
 # Direct scouting-vs-offline PUPPI comparison (user request, 2026-08-14):
 # rerun a stock/PF-default PuppiProducer on the input MiniAOD's OWN PF
@@ -189,11 +189,12 @@ keepModuleLabels = [
     "genJetCalibFlavourTable",
     # Offline (non-scouting) comparison, only populated when
     # offlineProcessName is set -- harmless no-op keep patterns otherwise.
-    # offlineJetTable/offlineFatJetTable: pre-existing offline CHS(AK4)/
-    # PUPPI(AK8) tables from customiseScoutingNanoWithOfflineJets.
-    # offlineJetTablePuppi(MC)/offlineCandTable/offlineVertexTable: NEW
-    # offline AK4 PUPPI jets/candidates/vertices from _addOfflinePuppiComparison.
-    "offlineJetTable", "offlineFatJetTable",
+    # offlineJetTable/offlinePuppiJetTable/offlineFatJetTable: offline CHS(AK4)/
+    # PUPPI(AK4, the reference for the corrections)/PUPPI(AK8) tables from
+    # customiseScoutingNanoWithOfflineJets.
+    # offlineJetTablePuppi(MC)/offlineCandTable/offlineVertexTable: offline AK4
+    # PUPPI jets re-clustered with stock PUPPI/candidates/vertices from _addOfflinePuppiComparison.
+    "offlineJetTable", "offlinePuppiJetTable", "offlineFatJetTable",
     "offlineJetTablePuppi", "offlineJetTablePuppiMC",
     "offlineCandTable", "offlineVertexTable",
 ]

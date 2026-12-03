@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """How to apply results/scoutingPUPPI_corrections.json.gz (built by
 build_correctionlib_set.py) in a coffea/awkward analysis. Each Correction in
-the set takes (systematic: string category, JetEta: real, JetPt: real -- the
-RAW/uncorrected scouting jet's own pt) and returns a multiplicative SF:
-    corrected_pt = SF * raw_pt
+the set takes (systematic: string category, JetEta: real, JetPt: real) and
+returns a multiplicative SF:
+    corrected_pt = SF * jet_pt
+where JetPt/JetEta are the scouting jet's pt/eta exactly as stored in the
+scouting NanoAOD (e.g. ScoutingPFJetRecluster2_pt/_eta). That stored pt is
+ALREADY JEC-corrected by the scouting production, and it is what the
+corrections were derived from -- pass it directly; do NOT undo the JEC with
+rawFactor first (the SF is a residual on top of the scouting JEC, not a
+correction of the raw pt).
 
 Categories available per Correction (see cset[name].description, or just
 cset[name].inputs[0].description): "inclusive" always exists; MC groups
@@ -34,7 +40,8 @@ CORRECTIONS_FILE = "results/scoutingPUPPI_corrections.json.gz"
 
 def apply_ak4_plain_mc_correction(jet_pt, jet_eta, hadron_flavour, gentau_dr):
     """Example: dedicated per-category correction for AK4 plain
-    (ScoutingPFJetRecluster2) jets in MC, given per-jet raw pt/eta plus the
+    (ScoutingPFJetRecluster2) jets in MC, given per-jet NanoAOD pt/eta (the
+    stored, JEC-corrected values -- see module docstring) plus the
     truth info needed to pick a category. jet_pt/jet_eta/hadron_flavour/
     gentau_dr are same-shape awkward or numpy arrays (jagged is fine --
     flatten before calling, unflatten after). correctionlib's vectorized
@@ -71,6 +78,7 @@ def apply_ak4_plain_mc_correction(jet_pt, jet_eta, hadron_flavour, gentau_dr):
 def apply_ak4_data_correction(jet_pt, jet_eta, btag_score, collection="plain"):
     """Example: dedicated per-category correction for AK4 jets in real data,
     using the offline b-tag score to pick the category (no truth available).
+    jet_pt/jet_eta: the scouting NanoAOD's stored (JEC-corrected) values.
     collection: "plain" or "CHS"."""
     cset = correctionlib.CorrectionSet.from_file(CORRECTIONS_FILE)
     name = "AK4_plain_Data2024" if collection == "plain" else "AK4_CHS_Data2024"
@@ -94,7 +102,8 @@ def apply_ak4_data_correction(jet_pt, jet_eta, btag_score, collection="plain"):
 
 def apply_inclusive_correction(jet_pt, jet_eta, correction_name):
     """Simplest case: no per-jet category needed, just the flat inclusive
-    map for a given collection/sample (correction_name is one of AK4_plain_MC,
+    map for a given collection/sample, applied to the scouting NanoAOD's
+    stored (JEC-corrected) jet pt/eta (correction_name is one of AK4_plain_MC,
     AK4_CHS_MC, AK8_MC, AK4_plain_Data2024, AK4_CHS_Data2024, AK8_Data2024,
     or the *_Data2025C_ref single-era reference equivalents)."""
     cset = correctionlib.CorrectionSet.from_file(CORRECTIONS_FILE)
@@ -121,6 +130,7 @@ CMSSW external as used by JSONPOG-derived JEC/b-tag SF tools). From PyROOT:
     auto cset = correction::CorrectionSet::from_file("results/scoutingPUPPI_corrections.json.gz");
     auto ak4_plain_data = cset->at("AK4_plain_Data2024");
 
+    // pt/eta: the scouting NanoAOD's stored (JEC-corrected) jet pt/eta
     float apply_ak4_plain_data_sf(float pt, float eta, float btagScore) {
         std::string category = btagScore >= 0.5 ? "btag" : "nobtag";
         double sf = ak4_plain_data->evaluate({category, eta, pt});
@@ -134,7 +144,8 @@ CMSSW external as used by JSONPOG-derived JEC/b-tag SF tools). From PyROOT:
                     "for (size_t i = 0; i < ScoutingPFJetRecluster2_pt.size(); ++i) "
                     "  out.push_back(apply_ak4_plain_data_sf("
                     "      ScoutingPFJetRecluster2_pt[i], ScoutingPFJetRecluster2_eta[i], "
-                    "      Jet_btagUParTAK4B[i]));"  # or whatever the b-tag branch is called downstream
+                    "      Jet_btagUParTAK4B[i]));"  # placeholder: the b-tag score of the offline jet
+                                                   # dR-matched to scouting jet i (not index-aligned)
                     "return out;")
 
 Note the C++ evaluate() call takes a correction::Variable::type-erased list

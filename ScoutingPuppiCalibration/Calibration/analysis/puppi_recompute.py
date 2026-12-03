@@ -129,6 +129,22 @@ CURRENT_FWD_RMS_SF = (1.20, 0.95)
 CURRENT_FWD_MIN_NEUTRAL_PT = (1.7, 2.0)
 CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE = (0.08, 0.08)
 
+# Candidate-table columns the dz-margin PU-tier rescue needs (production
+# definition, PuppiProducer.cc: margin = dzSigToVertex0 - dzSigToPV), and the
+# pre-dzSigToVertex0 legacy approximation (runnerUpDzSig instead of
+# dzSigToVertex0) -- see pu_tier_rescue_weight_margin.
+PU_TIER_RESCUE_DZ_FIELDS = ("dzSigToPV", "dzSigToVertex0")
+LEGACY_PU_TIER_RESCUE_DZ_FIELDS = ("dzSigToPV", "runnerUpDzSig")
+
+
+def npu_proxy_from_pileup(pileup_nPU):
+    """Stand-in for PuppiProducer's iPUProxy (number of good reconstructed
+    vertices, never stored) from MC Pileup_nPU: 0.5*Pileup_nPU, which matches
+    the stored weights much better than Pileup_nPU+1 (97.7% vs 77.7%, see
+    the module docstring's KNOWN APPROXIMATION). Shared by puppi_refit and
+    validate_recompute so both use the same proxy."""
+    return 0.5 * pileup_nPU
+
 
 def pu_tier_rescue_weight_sv(sv_idx):
     """Binary per-candidate rescue weight (0 or 1) for id==2 (PU-tier)
@@ -144,27 +160,80 @@ def pu_tier_rescue_weight_sv(sv_idx):
     return ak.where(sv_idx >= 0, 1.0, 0.0)
 
 
-def pu_tier_rescue_weight_margin(dzSigToPV, runnerUpDzSig, margin_cap=5.0):
+def pu_tier_rescue_weight_margin(dzSigToPV, dzSigToVertex0, margin_cap=5.0):
     """Continuous per-candidate rescue weight in [0,1] for id==2 (PU-tier)
-    candidates, based on how AMBIGUOUS the dz-based PV-vs-PU vertex call
-    was -- a compromise between rescue_pu_tier's all-or-nothing choice.
+    candidates, based on how close the leading vertex came to winning the
+    dz-based vertex call -- a compromise between rescue_pu_tier's
+    all-or-nothing choice. Same definition as production (PuppiProducer.cc,
+    usePUTierRescue).
 
-    margin = runnerUpDzSig - dzSigToPV: how much more compatible the WINNING
-    (assigned) vertex was than the runner-up, in dz-significance units.
-    margin<=0 (a near-tie between the two best vertices) -> weight=1 (treat
-    as fully as ambiguous as an id==0 candidate); margin>=margin_cap
-    (confident, well-separated call) -> weight=0 (keep the hard zero);
-    linear ramp in between. Candidates with no valid runner-up (single
-    reconstructed vertex that event, margin undefined/NaN) get weight=0 --
-    i.e. no rescue, matching production's existing behavior for those events
-    since there's no genuine ambiguity to hedge against.
+    margin = dzSigToVertex0 - dzSigToPV: how much LESS compatible the leading
+    vertex (vertex 0) is than the assigned (closest) vertex, in
+    dz-significance units (dzSigToPV is the significance to the closest
+    vertex, dzSigToVertex0 the one to vertex 0, both candidate-table
+    columns). margin<=0 (vertex 0 as compatible as the assigned one) ->
+    weight=1 (treat as fully as ambiguous as an id==0 candidate);
+    margin>=margin_cap (vertex 0 clearly disfavoured) -> weight=0 (keep the
+    hard zero); linear ramp in between. NaN margin (no dz information) ->
+    weight=0, as in production.
+
+    Legacy: files produced before the dzSigToVertex0 column existed only
+    have runnerUpDzSig (the SECOND-closest of ALL vertices, whichever it
+    is); passing it as dzSigToVertex0 gives the old approximation, which can
+    only underestimate the margin (vertex 0 is at best the runner-up for a
+    PU-tier candidate) and so over-rescues. Use it only knowingly, via
+    pu_tier_rescue_weight_sv_or_margin(..., legacy_runner_up_margin=True).
     """
-    margin = runnerUpDzSig - dzSigToPV
+    margin = dzSigToVertex0 - dzSigToPV
     frac = 1.0 - margin / margin_cap
     frac = ak.where(frac < 0.0, 0.0, frac)
     frac = ak.where(frac > 1.0, 1.0, frac)
     frac = ak.where(np.isnan(margin), 0.0, frac)
     return frac
+
+
+def pu_tier_rescue_weight_sv_or_margin(cand, margin_cap=5.0, use_sv=True, use_margin=True,
+                                       legacy_runner_up_margin=False):
+    """Production PU-tier rescue weight (PuppiProducer.cc usePUTierRescue):
+    max(sv_rescue, margin_rescue) per candidate, from the candidate-table
+    columns in `cand` (an io.load_candidates record array): svIdx for the SV
+    leg (pu_tier_rescue_weight_sv), dzSigToPV/dzSigToVertex0 for the margin
+    leg (pu_tier_rescue_weight_margin). use_sv/use_margin switch a leg off.
+
+    Raises KeyError naming the missing column(s) if the input lacks them --
+    in particular for files produced before dzSigToVertex0 was added.
+    legacy_runner_up_margin=True instead uses runnerUpDzSig in place of
+    dzSigToVertex0 (the pre-dzSigToVertex0 approximation, see
+    pu_tier_rescue_weight_margin) -- LEGACY, not the production definition.
+    """
+    if not (use_sv or use_margin):
+        raise ValueError("pu_tier_rescue_weight_sv_or_margin: enable at least one leg")
+    fields = set(cand.fields)
+    needed = []
+    if use_sv:
+        needed.append("svIdx")
+    if use_margin:
+        needed += list(LEGACY_PU_TIER_RESCUE_DZ_FIELDS if legacy_runner_up_margin
+                       else PU_TIER_RESCUE_DZ_FIELDS)
+    missing = [f for f in needed if f not in fields]
+    if missing:
+        msg = "PU-tier rescue needs candidate column(s) %s, missing from the input" % missing
+        if "dzSigToVertex0" in missing:
+            msg += (" -- dzSigToVertex0 (dz significance to vertex 0, used for the production "
+                    "margin dzSigToVertex0 - dzSigToPV) only exists in files produced after it "
+                    "was added. Re-produce the input, or explicitly opt into the LEGACY "
+                    "runnerUpDzSig approximation (legacy_runner_up_margin=True / "
+                    "--legacy-runner-up-margin), which is not the production definition.")
+        raise KeyError(msg)
+
+    weight = None
+    if use_sv:
+        weight = pu_tier_rescue_weight_sv(cand["svIdx"])
+    if use_margin:
+        ref = cand["runnerUpDzSig"] if legacy_runner_up_margin else cand["dzSigToVertex0"]
+        margin_w = pu_tier_rescue_weight_margin(cand["dzSigToPV"], ref, margin_cap=margin_cap)
+        weight = margin_w if weight is None else ak.where(weight > margin_w, weight, margin_w)
+    return weight
 
 
 def lookup_eta_binned(abs_eta, eta_edges, values):
@@ -231,7 +300,7 @@ def recompute_weight(pt, eta, charge, pdgId, pvAssocQuality, rawAlpha, alphaMed,
                       central_eta_edges=None, central_medEtaSF_bins=None,
                       central_minNeutralPtSlope_bins=None,
                       ref_central_eta_edges=None, ref_central_medEtaSF_bins=None,
-                      ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=True,
+                      ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=False,
                       pu_tier_rescue_eta_max=None):
     """ptMaxCharged: see assign_id -- must match whatever the REFERENCE
     variant (the one puppiDiagnostics was captured against) actually used,
@@ -310,16 +379,20 @@ def recompute_weight(pt, eta, charge, pdgId, pvAssocQuality, rawAlpha, alphaMed,
     (default) leaves it unmodeled, as all callers before 2026-10-29 did.
 
     floor_rescued_pu_tier: whether the neutral-pt floor also applies to
-    id==2 candidates with a nonzero rescue weight. PuppiContainer.cc applies
-    it to id==0 only; True (default) keeps this tool's earlier behavior, False
-    matches production.
+    id==2 candidates with a nonzero rescue weight. Production
+    (PuppiContainer.cc) applies the floor to id==0 only and sets a rescued
+    PU-tier candidate's weight to rescueWeight * chi2Weight with no floor, so
+    False (default) matches production; True reproduces this tool's
+    pre-2026-12 behavior.
 
-    pu_tier_rescue_eta_max: no PU-tier rescue at |eta| >= this value. In
-    production the rescue never acts at |eta| >= EtaMaxExtrap (2.0):
-    PuppiContainer::getRMSAvg only computes alpha for id==1/2 candidates below
-    it (alpha=-1 above, so chi2 weight 0) -- verified on v20 QCD, 99.4% of the
-    rescue candidates at 2.0<|eta|<2.5 have stored weight 0, none below. None
-    (default) rescues everywhere, like this tool did before 2026-10-29.
+    pu_tier_rescue_eta_max: no PU-tier rescue at |eta| >= this value. None
+    (default) rescues at every |eta|, as production does: PuppiContainer::
+    getRMSAvg computes alpha for every id==2 candidate with a nonzero rescue
+    weight, also beyond EtaMaxExtrap (2.0) (since v21). Pass 2.0 only to
+    emulate productions before that change (v18-v20), where alpha was -1 for
+    id==1/2 candidates above EtaMaxExtrap, so their chi2 weight was 0 -- seen
+    on v20 QCD as 99.4% of the rescue candidates at 2.0<|eta|<2.5 having
+    stored weight 0.
     """
     id_ = assign_id(charge, pvAssocQuality, pt=pt, ptMaxCharged=ptMaxCharged)
 

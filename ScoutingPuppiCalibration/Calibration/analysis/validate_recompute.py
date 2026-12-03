@@ -21,7 +21,7 @@ import numpy as np
 import uproot
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from analysis.puppi_recompute import recompute_weight
+from analysis.puppi_recompute import npu_proxy_from_pileup, recompute_weight
 
 
 def _collect_files(patterns):
@@ -47,6 +47,11 @@ def main():
 
     print("Loading %d file(s)..." % len(files))
     arrays = uproot.concatenate([f + ":Events" for f in files], filter_name=lambda n: n in branches, step_size="100 MB")
+    missing = [b for b in branches if b not in arrays.fields]
+    if missing:
+        raise SystemExit("ERROR: missing branches %s. The alpha columns (puppiRawAlpha/AlphaMed/AlphaRms) only "
+                         "exist on the candidate table of the diagnostics reference variant; for the production "
+                         "tune use run_puppi_recalibration.py --sanity-check instead." % missing)
 
     pt = arrays["%s_pt" % args.prefix]
     eta = arrays["%s_eta" % args.prefix]
@@ -57,7 +62,8 @@ def main():
     alphaMed = arrays["%s_puppiAlphaMed" % args.prefix]
     alphaRms = arrays["%s_puppiAlphaRms" % args.prefix]
     stored = arrays["%s_puppiWeight_%s" % (args.prefix, args.variant)]
-    nPU = arrays["Pileup_nPU"] + 1  # approximation, see puppi_recompute docstring
+    # same iPUProxy stand-in as puppi_refit (0.5*Pileup_nPU), see puppi_recompute docstring
+    nPU = npu_proxy_from_pileup(arrays["Pileup_nPU"])
 
     nPU_per_cand = ak.broadcast_arrays(nPU, pt)[0]
 

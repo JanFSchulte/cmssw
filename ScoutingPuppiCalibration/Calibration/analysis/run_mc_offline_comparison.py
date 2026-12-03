@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """CLI entry point: dR-match scouting jets to offline (non-scouting) jets
-within the SAME MC MiniAOD-derived ScoutingNanoAOD file, using the OfflineJet/
-OfflineFatJet tables added by customiseScoutingNanoWithOfflineJets() (see
+within the SAME MC MiniAOD-derived ScoutingNanoAOD file, using the offline
+jet tables stored in it -- OfflinePuppiJet (AK4 PUPPI, MiniAOD
+slimmedJetsPuppi; the default, same kind of target as data's NanoAOD Jet) or
+OfflineFatJet (AK8 PUPPI, slimmedJetsAK8) -- added by
+customiseScoutingNanoWithOfflineJets() (see
 PhysicsTools/PatFromScouting/scoutingToMiniAODDerivedCollections_cff.py and
 its wiring into scoutingnano_mc_standalone2.py). Unlike run_data_matching.py
 (the real-data path), there's no cross-file event-id join here -- scouting
@@ -9,9 +12,12 @@ and offline jets already share the same event/entry, so this only needs
 data_matching.build_comparison_table_mc()'s per-event dR match.
 
 Input files must have been produced by a cfg that calls
-customiseScoutingNanoWithOfflineJets(); older/already-produced ScoutingNanoAOD
-without that customisation has no OfflineJet branches and must be
-regenerated (see that function's docstring), not reprocessed by this script.
+customiseScoutingNanoWithOfflineJets() and contain the requested offline
+table; a file without it (e.g. produced before OfflinePuppiJet existed --
+those only have the AK4 CHS OfflineJet table) is rejected with an error
+naming the missing table, never silently compared against another one.
+Pass --offline-prefix OfflineJet explicitly only for a deliberate
+CHS-reference study (not for the PUPPI-referenced correctionlib set).
 
 Usage:
     python run_mc_offline_comparison.py \\
@@ -57,9 +63,11 @@ def main():
         help="Scouting jet table name= to compare (default: "
              "ScoutingPFJetRecluster2; see io.BASELINE_COLLECTIONS and "
              "io.BASELINE_COLLECTIONS_AK8 for other options).")
-    parser.add_argument("--offline-prefix", default="OfflineJet",
-        help="Offline jet table name= to compare against (default: "
-             "OfflineJet; use OfflineFatJet for AK8).")
+    parser.add_argument("--offline-prefix", default=data_matching.MC_OFFLINE_AK4_PREFIX,
+        help="Offline jet table name= to compare against (default: %s = AK4 PUPPI, "
+             "MiniAOD slimmedJetsPuppi; use %s for AK8). OfflineJet is AK4 CHS and "
+             "is not a valid reference for the PUPPI-referenced corrections."
+             % (data_matching.MC_OFFLINE_AK4_PREFIX, data_matching.MC_OFFLINE_AK8_PREFIX))
     parser.add_argument("--fields", nargs="+", default=None,
         help="Fields carried from BOTH sides into the output table (default: "
              "pt eta phi mass rawFactor -- present on both sides).")
@@ -83,10 +91,13 @@ def main():
     fields = args.fields or list(data_matching._MC_COMMON_FIELDS)
     off_fields = fields + [f for f in (args.off_fields or []) if f not in fields]
 
-    table = data_matching.build_comparison_table_mc(
-        files, scout_collection=args.scout_collection,
-        offline_prefix=args.offline_prefix, scout_fields=fields, off_fields=off_fields,
-        max_dr=args.max_dr, gentau_collection=args.gentau_collection)
+    try:
+        table = data_matching.build_comparison_table_mc(
+            files, scout_collection=args.scout_collection,
+            offline_prefix=args.offline_prefix, scout_fields=fields, off_fields=off_fields,
+            max_dr=args.max_dr, gentau_collection=args.gentau_collection)
+    except KeyError as exc:
+        raise SystemExit("ERROR: %s" % (exc.args[0] if exc.args else exc))
     print("  %d matched jet pairs" % len(table["dr"]))
 
     np.savez(args.output, **table)

@@ -223,8 +223,11 @@ def derive_response_curve(table, pt_bins=None, eta_bins=None,
                            min_stat=50, min_scout_pt=10.0):
     """R(true_pt, eta) = median(scout_pt/off_pt), binned in ref_field (the
     true reference pt) and eta_field. Returns pt_bins, eta_bins, r, n
-    ([n_eta_bins, n_pt_bins] arrays; r defaults to 1, a no-op, in bins with
-    fewer than min_stat entries).
+    ([n_eta_bins, n_pt_bins] arrays) and min_stat. Bins with fewer than
+    min_stat entries are placeholders (r stored as 1): they are NOT used when
+    the curve is applied -- see effective_response() -- so a sparsely
+    populated edge is extrapolated flat from the nearest populated bin
+    instead of being pulled towards r=1.
 
     min_scout_pt drops matched pairs with pt_field below this value before
     binning -- deliberately LOWER than the hard floor MiniAOD/NanoAOD
@@ -279,7 +282,44 @@ def derive_response_curve(table, pt_bins=None, eta_bins=None,
                 continue
             r[ie, ip] = np.median(response[sel])
 
-    return {"pt_bins": pt_bins, "eta_bins": eta_bins, "r": r, "n": n}
+    return {"pt_bins": pt_bins, "eta_bins": eta_bins, "r": r, "n": n, "min_stat": int(min_stat)}
+
+
+def _pt_bin_centers(pt_bins):
+    return 0.5 * (pt_bins[:-1] + pt_bins[1:])
+
+
+def populated_bins(curve):
+    """Boolean [n_eta, n_pt] mask of the bins of a derive_response_curve()
+    map that hold a measured median (n >= min_stat). Curves saved before
+    min_stat was recorded are recognised by their placeholder value instead
+    (r == 1 exactly, which a measured float median essentially never is)."""
+    if "min_stat" in curve:
+        return np.asarray(curve["n"]) >= int(curve["min_stat"])
+    return np.asarray(curve["r"]) != 1.0
+
+
+def effective_response(curve):
+    """The R(true_pt, eta) matrix used to APPLY a derive_response_curve()
+    map: placeholder (low-statistics) bins are replaced by linear
+    interpolation in pt between the populated bins of the same eta row, and
+    by the first/last populated bin's value beyond them (flat
+    extrapolation). Interpolating this matrix over all bin centres is
+    therefore identical to interpolating over the populated bins only. An
+    eta row without any populated bin keeps r=1 (no correction). Identical
+    to curve["r"] when every bin is populated."""
+    r = np.array(curve["r"], dtype=float)
+    populated = populated_bins(curve)
+    pt_centers = _pt_bin_centers(np.asarray(curve["pt_bins"], dtype=float))
+    for ie in range(r.shape[0]):
+        pop = populated[ie]
+        if pop.all():
+            continue
+        if pop.any():
+            r[ie] = np.interp(pt_centers, pt_centers[pop], r[ie, pop])
+        else:
+            r[ie] = 1.0
+    return r
 
 
 def derive_response_curve_by_category(table, categories, category_field="off_hadronFlavour",
@@ -297,8 +337,9 @@ def derive_response_curve_by_category(table, categories, category_field="off_had
     kwargs are forwarded to derive_response_curve (pt_bins, eta_bins, etc).
 
     Returns {name: curve}. Categories with too few entries for any bin to
-    reach min_stat still return a curve (all-1 no-op, from
-    derive_response_curve's own min_stat handling) rather than raising.
+    reach min_stat still return a curve (all placeholders, i.e. a no-op when
+    applied, from derive_response_curve's own min_stat handling) rather than
+    raising.
     """
     field = table[category_field]
     curves = {}
@@ -311,10 +352,12 @@ def derive_response_curve_by_category(table, categories, category_field="off_had
 
 def apply_correction_inverted(pt, eta, curve, tol=1e-3, max_iter=60):
     """Solve raw_pt = true_pt * R(true_pt, eta) for true_pt, using a
-    derive_response_curve() map. R(true_pt, eta) itself is clamped to the
-    curve's pt-bin-center range (flat extrapolation of the SCALE FACTOR
-    beyond the calibrated range -- matches apply_correction's clip-don't-
-    extrapolate-the-SF policy), but the solved true_pt is NOT clamped: a raw
+    derive_response_curve() map. R is interpolated between POPULATED bins
+    only (n >= min_stat, see effective_response(); low-statistics
+    placeholders are skipped, not treated as R=1 nodes) and is flat beyond
+    the first/last populated bin centre (flat extrapolation of the SCALE
+    FACTOR beyond the calibrated range -- matches apply_correction's clip-
+    don't-extrapolate-the-SF policy), but the solved true_pt is NOT clamped: a raw
     jet pt outside the calibrated range gets true_pt = raw_pt / R(pt_lo or
     pt_hi, eta), the same flat SF applied multiplicatively, not pinned to a
     constant. Returns the corrected (estimated true) pt array; input is
@@ -358,9 +401,12 @@ def apply_correction_inverted(pt, eta, curve, tol=1e-3, max_iter=60):
     pt = np.asarray(pt, dtype=float)
     eta = np.asarray(eta, dtype=float)
     ieta = _bin_index(eta, curve["eta_bins"])
-    pt_centers = 0.5 * (curve["pt_bins"][:-1] + curve["pt_bins"][1:])
+    pt_centers = _pt_bin_centers(np.asarray(curve["pt_bins"], dtype=float))
     pt_lo, pt_hi = pt_centers[0], pt_centers[-1]
-    r_matrix = curve["r"]
+    # placeholder bins filled from the populated ones, so the interpolation
+    # below effectively only uses populated bins as nodes and is flat beyond
+    # the first/last populated bin (see effective_response)
+    r_matrix = effective_response(curve)
     n_eta = r_matrix.shape[0]
 
     def r_lookup(true_pt, ieta_sub):
@@ -409,13 +455,17 @@ def apply_correction_inverted(pt, eta, curve, tol=1e-3, max_iter=60):
 
 
 def save_response_curve(path, curve):
+    extra = {"min_stat": curve["min_stat"]} if "min_stat" in curve else {}
     np.savez(path, pt_bins=curve["pt_bins"], eta_bins=curve["eta_bins"],
-              r=curve["r"], n=curve["n"])
+              r=curve["r"], n=curve["n"], **extra)
 
 
 def load_response_curve(path):
     d = np.load(path)
-    return {"pt_bins": d["pt_bins"], "eta_bins": d["eta_bins"], "r": d["r"], "n": d["n"]}
+    curve = {"pt_bins": d["pt_bins"], "eta_bins": d["eta_bins"], "r": d["r"], "n": d["n"]}
+    if "min_stat" in d.files:  # absent in curves saved before it was recorded
+        curve["min_stat"] = int(d["min_stat"])
+    return curve
 
 
 # ---------------------------------------------------------------------------

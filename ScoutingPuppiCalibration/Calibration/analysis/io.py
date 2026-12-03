@@ -7,7 +7,6 @@ uproot/awkward. No PyROOT/RDataFrame dependency.
 """
 
 import awkward as ak
-import numpy as np
 import uproot
 
 # branch-name prefix (NanoAOD table "name=") -> module label used for the
@@ -123,16 +122,22 @@ def load_candidates(files, variant_names, step_size="100 MB", prefix="ScoutingPu
     different product instance, so its own pvAssocQuality/puppiWeight can't
     live as sibling columns on the main table.
 
-    extra_fields (e.g. ["dzSigToPV", "runnerUpDzSig"], the dz-margin
-    diagnostics wired via _dzDiagnosticExtVars in
-    scoutingPuppiCalibration_cff.py) are loaded and added as sibling columns
-    the same way -- present on all three candidate-table variants (base,
-    improvedVtxAssoc, trackMatchedVtxAssoc). NOTE: svIdx is NOT among these
+    extra_fields (e.g. ["dzSigToPV", "dzSigToVertex0"] =
+    puppi_recompute.PU_TIER_RESCUE_DZ_FIELDS, the dz diagnostics wired via
+    _dzDiagnosticExtVars in scoutingPuppiCalibration_cff.py; the PU-tier
+    rescue margin is dzSigToVertex0 - dzSigToPV, i.e. how much worse vertex 0
+    is than the assigned/closest vertex, not runnerUpDzSig - dzSigToPV) are
+    loaded and added as sibling columns the same way -- present on all three
+    candidate-table variants (base, improvedVtxAssoc, trackMatchedVtxAssoc;
+    dzSigToVertex0 only in files produced after it was added). Requested
+    fields absent from the file are silently left out of the result, so
+    callers needing them must check (see puppi_recompute.
+    pu_tier_rescue_weight_sv_or_margin). NOTE: svIdx is NOT among these
     -- it's wired only onto the base ScoutingPuppiCalibCand table (see
     _addCandidateSVAssociation), so callers loading a different prefix (e.g.
     the trackMatched table) must join it in separately, positionally, using
     the established index-alignment fact between these sibling candidate
-    collections (see check_pu_tier_source.py for the pattern).
+    collections (puppi_refit.attach_sv_idx does this with checks).
     """
     fields = ["pt", "eta", "phi", "mass", "charge", "pdgId", "pvAssocQuality",
               "puppiRawAlpha", "puppiAlphaMed", "puppiAlphaRms"]

@@ -37,6 +37,9 @@ full-era average and are prepared for a much longer Stage 2.
 # MINIv6NANOv15) exist too but their version suffix (-v1, -v2, ...) varies
 # per era in a way that isn't safe to hardcode without re-checking each time;
 # PromptReco-v1 did not have that problem for any period checked here.
+# One event can be in both a JetMET and a Muon PD; data_matching.
+# match_offline_files() keeps a single match per (run, luminosityBlock,
+# event) so such events are not counted twice (see deduplicate_matches()).
 _PDS = ["JetMET0", "JetMET1", "Muon0", "Muon1"]
 
 

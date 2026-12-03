@@ -1931,6 +1931,15 @@ def customiseScoutingNanoWithOfflineJets(process, offlineProcessName="PAT"):
         variables = offlineJetVariables,
     )
 
+    # AK4 PUPPI: the same collection as the central NanoAOD Jet table, i.e. the reference that matches data
+    process.offlinePuppiJetTable = simplePATJetFlatTableProducer.clone(
+        src = cms.InputTag("slimmedJetsPuppi", "", offlineProcessName),
+        name = cms.string("OfflinePuppiJet"),
+        doc = cms.string("Offline AK4 PFPUPPI jets from the input MiniAOD (process '%s'), for comparison to scouting jets" % offlineProcessName),
+        cut = cms.string(""),
+        variables = offlineJetVariables,
+    )
+
     process.offlineFatJetTable = simplePATJetFlatTableProducer.clone(
         src = cms.InputTag("slimmedJetsAK8", "", offlineProcessName),
         name = cms.string("OfflineFatJet"),
@@ -1942,7 +1951,7 @@ def customiseScoutingNanoWithOfflineJets(process, offlineProcessName="PAT"):
         ),
     )
 
-    process.offlineJetTableTask = cms.Task(process.offlineJetTable, process.offlineFatJetTable)
+    process.offlineJetTableTask = cms.Task(process.offlineJetTable, process.offlinePuppiJetTable, process.offlineFatJetTable)
     process.scoutingNanoSequence.associate(process.offlineJetTableTask)
 
     return process

@@ -72,6 +72,7 @@
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
 #include "FWCore/ParameterSet/interface/ParameterSetDescription.h"
+#include "FWCore/Utilities/interface/Exception.h"
 
 #include "DataFormats/Common/interface/ValueMap.h"
 #include "DataFormats/Common/interface/View.h"
@@ -121,15 +122,22 @@ void PuppiRawAlphaToValueMapProducer::produce(edm::Event& iEvent, const edm::Eve
   const auto& alphasMed = iEvent.get(alphasMedToken_);
   const auto& alphasRms = iEvent.get(alphasRmsToken_);
 
-  constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
   const size_t nBlocks = etaBoundaries_.size() + 1;
+  if (rawAlphas.size() != nBlocks * nCand)
+    throw cms::Exception("Configuration")
+        << "PuppiRawAlphaToValueMapProducer: PuppiRawAlphas has " << rawAlphas.size() << " entries, expected "
+        << nBlocks << " eta blocks x " << nCand << " candidates: etaBoundaries must match the PuppiProducer algos";
+  if (alphasMed.size() != nCand || alphasRms.size() != nCand)
+    throw cms::Exception("LogicError") << "PuppiRawAlphaToValueMapProducer: PuppiAlphasMed/Rms have "
+                                       << alphasMed.size() << "/" << alphasRms.size() << " entries for " << nCand
+                                       << " candidates";
 
   // PuppiRawAlphas: [algoBlock][candidate] -- each candidate's own |eta|
   // picks its block (etaBoundaries_ = ascending upper edges of every block
   // but the last), mirroring which top-level "algos" PuppiAlgo object
   // PuppiContainer::getPuppiId would have assigned it -- see class doc
   // comment for why a single fixed block was wrong for forward candidates.
-  std::vector<float> rawAlphaOut(nCand, kNaN);
+  std::vector<float> rawAlphaOut(nCand);
   for (size_t i = 0; i < nCand; ++i) {
     const double absEta = std::abs((*candHandle)[i].eta());
     size_t block = nBlocks - 1;
@@ -139,22 +147,13 @@ void PuppiRawAlphaToValueMapProducer::produce(edm::Event& iEvent, const edm::Eve
         break;
       }
     }
-    const size_t offset = block * nCand;
-    if (offset + i < rawAlphas.size()) {
-      rawAlphaOut[i] = static_cast<float>(rawAlphas[offset + i]);
-    }
+    rawAlphaOut[i] = static_cast<float>(rawAlphas[block * nCand + i]);
   }
 
   // PuppiAlphasMed/PuppiAlphasRms: already one entry per candidate -- direct
   // passthrough, no algoBlock_ indexing.
-  std::vector<float> medOut(nCand, kNaN);
-  std::vector<float> rmsOut(nCand, kNaN);
-  if (alphasMed.size() == nCand && alphasRms.size() == nCand) {
-    for (size_t i = 0; i < nCand; ++i) {
-      medOut[i] = static_cast<float>(alphasMed[i]);
-      rmsOut[i] = static_cast<float>(alphasRms[i]);
-    }
-  }
+  std::vector<float> medOut(alphasMed.begin(), alphasMed.end());
+  std::vector<float> rmsOut(alphasRms.begin(), alphasRms.end());
 
   auto fill = [&](const char* label, std::vector<float>& values) {
     auto vm = std::make_unique<edm::ValueMap<float>>();

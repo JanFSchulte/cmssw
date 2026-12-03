@@ -310,7 +310,7 @@ def _addSortedPVCandidateTable(process, pName, params, vnames):
     process.scoutingNanoSequence.associate(getattr(process, tblMod + "Task"))
 
 
-def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenceVariant="optimized"):
+def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenceVariant="ptMax4"):
     """Build one PUPPI-weighted AK4 jet collection per parameter variant.
 
     Mirrors the CHS block in PhysicsTools.PatFromScouting.
@@ -323,6 +323,7 @@ def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenc
     reuses packedPFCandidates, offlineSlimmedPrimaryVertices, scoutingTracks,
     slimmedGenJets, prunedGenParticles and patJetPartonsNano from that step.
     """
+    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
     if variants is None:
         variants = DEFAULT_VARIANTS
 
@@ -575,15 +576,15 @@ def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenc
             addAssociatedTracks = False,
             addJetCharge = True,
             jetChargeSource = chgMod,
-            addGenPartonMatch = True,
-            embedGenPartonMatch = True,
+            addGenPartonMatch = runOnMC,
+            embedGenPartonMatch = runOnMC,
             genPartonMatch = cms.InputTag(gpmMod),
-            addGenJetMatch = True,
-            embedGenJetMatch = True,
+            addGenJetMatch = runOnMC,
+            embedGenJetMatch = runOnMC,
             genJetMatch = cms.InputTag(gjmMod),
-            getJetMCFlavour = True,
+            getJetMCFlavour = runOnMC,
             useLegacyJetMCFlavour = False,
-            addJetFlavourInfo = True,
+            addJetFlavourInfo = runOnMC,
             JetFlavourInfoSource = cms.InputTag(flavMod),
         ))
 
@@ -1132,16 +1133,18 @@ def _addPuppiAlphaDiagnostics(process, pName, referenceVariant, variants):
     from PhysicsTools.NanoAOD.common_cff import ExtVar
 
     if referenceVariant not in variants:
-        return
+        raise ValueError("referenceVariant '%s' is not among the configured variants %s"
+                         % (referenceVariant, sorted(variants)))
     refParams = variants[referenceVariant]
-    if refParams.get("trackMatchedVertexAssociation"):
-        candSrcMod = "packedPFCandidatesTrackMatchedVtxAssoc"
+    # candidate collection the reference PUPPI runs on, and its candidate table
+    candSrcMod = _candSrcFor(refParams)
+    if refParams.get("sortedPrimaryVertex"):
+        tableAttr = "scoutingPuppiCalib%sCandTable" % _sortedPVSuffix(refParams)
+    elif refParams.get("trackMatchedVertexAssociation"):
         tableAttr = "scoutingPuppiCalibTrackMatchedVtxAssocCandTable"
     elif refParams.get("improvedVertexAssociation"):
-        candSrcMod = "packedPFCandidatesImprovedVtxAssoc"
         tableAttr = "scoutingPuppiCalibImprovedVtxAssocCandTable"
     else:
-        candSrcMod = "packedPFCandidates"
         tableAttr = "scoutingPuppiCalibCandTable"
 
     vcap = referenceVariant[0].upper() + referenceVariant[1:]
@@ -1257,6 +1260,7 @@ def _addAK8Jets(process, pName, variants, referenceVariant):
     lowered for broader validation coverage -- these jets are only needed
     for boosted particle decays, not a general AK8 validation sample.
     """
+    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
     from PhysicsTools.PatFromScouting.scoutingToMiniAODDerivedCollections_cff import (
         customizeForScoutingAK8ReclusteredJets,
     )
@@ -1450,12 +1454,12 @@ def _addAK8Jets(process, pName, variants, referenceVariant):
             jetChargeSource = chgMod,
             addGenPartonMatch = False,
             embedGenPartonMatch = False,
-            addGenJetMatch = True,
-            embedGenJetMatch = True,
+            addGenJetMatch = runOnMC,
+            embedGenJetMatch = runOnMC,
             genJetMatch = cms.InputTag(gjmMod),
-            getJetMCFlavour = True,
+            getJetMCFlavour = runOnMC,
             useLegacyJetMCFlavour = False,
-            addJetFlavourInfo = True,
+            addJetFlavourInfo = runOnMC,
             JetFlavourInfoSource = cms.InputTag(flavMod),
         ))
 
@@ -1506,9 +1510,10 @@ def _addAK8Jets(process, pName, variants, referenceVariant):
     process.scoutingPuppiCalibAK8PuppiTableTask = cms.Task(*variantTableTasks)
     process.scoutingPuppiCalibAK8PuppiMCTableTask = cms.Task(*variantMCTableTasks)
     process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8JetTask)
-    process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8JetMCTask)
     process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8PuppiTableTask)
-    process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8PuppiMCTableTask)
+    if runOnMC:
+        process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8JetMCTask)
+        process.scoutingNanoSequence.associate(process.scoutingPuppiCalibAK8PuppiMCTableTask)
 
     return process
 
@@ -1822,6 +1827,9 @@ def _addOfflinePuppiComparison(process, offlineProcessName="PAT"):
         levels = cms.vstring("L1FastJet", "L2Relative", "L3Absolute", "L2L3Residual"),
         payload = cms.string("AK4PFPuppi"),
         primaryVertices = offVtxTag,
+        # offline rho of the input file (produced in RECO, not PAT); this process defines its own
+        # (scouting) fixedGridRhoFastjetAll, which must not be used here
+        rho = cms.InputTag("fixedGridRhoFastjetAll", "", "@skipCurrentProcess"),
     )
     process.offlineJetReclusterPUPPIGenJetMatch = patJetGenJetMatch.clone(
         src = cms.InputTag("recoOfflineJetReclusterPUPPI"),
@@ -1950,7 +1958,7 @@ def _addOfflinePuppiComparison(process, offlineProcessName="PAT"):
     return process
 
 
-def customiseScoutingPuppiCalibrationNano(process, pName="NANO", variants=None, referenceVariant="optimized",
+def customiseScoutingPuppiCalibrationNano(process, pName="NANO", variants=None, referenceVariant="ptMax4",
                                            offlineProcessName=None, sortPrimaryVertices=False):
     """Single entry point for the standalone calibration driver cfg: reuses
     the existing scouting NanoAOD customization unchanged, then adds the

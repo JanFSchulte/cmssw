@@ -31,6 +31,7 @@ DST_PFScouting_SingleMuon-triggered events against Muon0+Muon1.
 import hashlib
 import os
 import subprocess
+import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import awkward as ak
@@ -151,8 +152,45 @@ def _load_offline_keys(lfn, redirector, cache_dir=None):
     return keys
 
 
+_EVENT_KEY = ["run", "luminosityBlock", "event"]
+
+# Errors that mean "this offline file could not be read" (missing/unreachable
+# file, xrootd/network failure, truncated or corrupt ROOT file or key cache,
+# no Events tree) -- anything else is a bug and propagates.
+_OFFLINE_READ_ERRORS = (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile,
+                        uproot.deserialization.DeserializationError)
+
+
+def deduplicate_matches(matches_df):
+    """Keep exactly one row per (run, luminosityBlock, event).
+
+    The same collision event can be in several offline primary datasets
+    (e.g. both a JetMET and a Muon PD: data_matching_periods matches every
+    period against JetMET0/1 AND Muon0/1), and match_offline_files() joins
+    each offline file separately, so such an event comes back once per PD.
+    Without this, Stage 3 would dR-match it twice and every jet pair of the
+    event would be counted twice. This works at the EVENT level (one row per
+    matched event), so all jet pairs of the kept (scout_entry, off_entry)
+    match are still produced by build_comparison_table(). Deterministic:
+    the copy kept is the first after sorting by off_file/off_entry (the
+    offline reconstruction of one event is the same in every PD it is in).
+    """
+    if len(matches_df) == 0:
+        return matches_df
+    sort_cols = _EVENT_KEY + [c for c in ("off_file", "off_entry", "scout_file", "scout_entry")
+                              if c in matches_df.columns]
+    deduped = (matches_df.sort_values(sort_cols, kind="mergesort")
+               .drop_duplicates(subset=_EVENT_KEY, keep="first")
+               .reset_index(drop=True))
+    n_dropped = len(matches_df) - len(deduped)
+    if n_dropped:
+        print("  dropped %d duplicate match row(s) of events found in more than one offline "
+              "file/PD (%d unique events kept)" % (n_dropped, len(deduped)), flush=True)
+    return deduped
+
+
 def match_offline_files(scout_df, offline_files, redirector=DEFAULT_REDIRECTOR,
-                         max_workers=DEFAULT_MAX_WORKERS, cache_dir=None):
+                         max_workers=DEFAULT_MAX_WORKERS, cache_dir=None, fail_on_error=False):
     """Stage 2b: open each candidate offline file, mask to the runs present
     in scout_df, and inner-join on (run, luminosityBlock, event). This is
     the dominant cost of the whole pipeline (one xrootd open+read per
@@ -168,7 +206,13 @@ def match_offline_files(scout_df, offline_files, redirector=DEFAULT_REDIRECTOR,
     luminosityBlock, event, scout_file, scout_entry, off_file, off_entry
     (off_file is the LFN, without redirector prefix; off_entry is the
     entry's position in the full file, matching how build_comparison_table()
-    re-opens it).
+    re-opens it), with one row per (run, luminosityBlock, event) -- events
+    present in several offline PDs/files are deduplicated, see
+    deduplicate_matches().
+
+    Offline files that cannot be read are reported (file name + exception,
+    and a count at the end) and skipped; fail_on_error=True raises instead,
+    so a run can never silently lose part of the offline sample.
     """
     empty = pd.DataFrame(columns=["run", "luminosityBlock", "event",
                                    "scout_file", "scout_entry", "off_file", "off_entry"])
@@ -181,14 +225,22 @@ def match_offline_files(scout_df, offline_files, redirector=DEFAULT_REDIRECTOR,
         return lfn, _load_offline_keys(lfn, redirector, cache_dir)
 
     matched_frames = []
+    failed = []
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {ex.submit(_fetch, lfn): lfn for lfn in offline_files}
         for fut in as_completed(futures):
             lfn = futures[fut]
             try:
                 _, keys = fut.result()
-            except Exception as exc:
-                print("  WARNING: failed to open %s: %s" % (lfn, exc))
+            except _OFFLINE_READ_ERRORS as exc:
+                if fail_on_error:
+                    for other in futures:
+                        other.cancel()
+                    raise RuntimeError("failed to read offline file %s: %s: %s"
+                                       % (lfn, type(exc).__name__, exc)) from exc
+                failed.append(lfn)
+                print("  WARNING: failed to read offline file %s (%s: %s) -- skipping it"
+                      % (lfn, type(exc).__name__, exc), flush=True)
                 continue
             mask = np.isin(keys["run"], list(runs_of_interest))
             if not mask.any():
@@ -204,9 +256,17 @@ def match_offline_files(scout_df, offline_files, redirector=DEFAULT_REDIRECTOR,
             if len(merged):
                 matched_frames.append(merged)
 
+    if failed:
+        print("  WARNING: %d/%d offline file(s) could not be read and were skipped (events only "
+              "in those files are missing from the match; pass fail_on_error=True / "
+              "--fail-on-offline-error to abort instead):" % (len(failed), len(offline_files)),
+              flush=True)
+        for lfn in sorted(failed):
+            print("    %s" % lfn, flush=True)
+
     if not matched_frames:
         return empty
-    return pd.concat(matched_frames, ignore_index=True)
+    return deduplicate_matches(pd.concat(matched_frames, ignore_index=True))
 
 
 def _delta_phi(phi1, phi2):
@@ -295,6 +355,10 @@ def build_comparison_table(matches_df, scout_collection="ScoutingPFJetRecluster2
     if len(matches_df) == 0:
         return {k: np.asarray(v) for k, v in out.items()}
 
+    # matches.npz files cached before match_offline_files() deduplicated
+    # can still hold one row per offline PD for the same event -- keep one.
+    matches_df = deduplicate_matches(matches_df)
+
     scout_branches = ["%s_%s" % (scout_collection, f) for f in scout_fields]
     off_branches = ["%s_%s" % (offline_prefix, f) for f in off_fields]
 
@@ -352,6 +416,37 @@ def build_comparison_table(matches_df, scout_collection="ScoutingPFJetRecluster2
 
 _MC_COMMON_FIELDS = ["pt", "eta", "phi", "mass", "rawFactor"]
 
+# MC offline reference tables in the scouting NanoAOD. AK4 must be PUPPI to
+# match data, where the reference is central NanoAOD Jet (AK4 PUPPI):
+# OfflinePuppiJet is MiniAOD slimmedJetsPuppi; OfflineJet is slimmedJets =
+# AK4 CHS, a different target, and must not be mixed into the same
+# CorrectionSet. AK8: OfflineFatJet (slimmedJetsAK8) is already PUPPI, like
+# data's FatJet.
+MC_OFFLINE_AK4_PREFIX = "OfflinePuppiJet"
+MC_OFFLINE_AK8_PREFIX = "OfflineFatJet"
+
+
+def _check_tables_present(tree, fpath, prefix_to_branches):
+    """Raise a clear error naming the missing table/branches instead of
+    uproot's generic KeyInFileError (or a silent fallback to another table)."""
+    available = set(tree.keys())
+    for prefix, branches in prefix_to_branches.items():
+        missing = [b for b in branches if b not in available]
+        if not missing:
+            continue
+        if not any(k.startswith(prefix + "_") for k in available):
+            hint = ""
+            if prefix == MC_OFFLINE_AK4_PREFIX:
+                hint = (" %s (AK4 PUPPI, from MiniAOD slimmedJetsPuppi) is the MC AK4 offline "
+                        "reference; files produced before it was added only have OfflineJet "
+                        "(slimmedJets = AK4 CHS), which is a different target than data's "
+                        "Jet (AK4 PUPPI) and is NOT used as a fallback. Re-produce the input "
+                        "with the %s table, or pass offline_prefix/--offline-prefix OfflineJet "
+                        "explicitly for a CHS-reference study." % (prefix, prefix))
+            raise KeyError("table %r is missing from %s (no %s_* branches).%s"
+                           % (prefix, fpath, prefix, hint))
+        raise KeyError("table %r in %s lacks branch(es) %s" % (prefix, fpath, missing))
+
 
 def nearest_dr(eta_a, phi_a, eta_b, phi_b):
     """For each object in (eta_a, phi_a), the dR to its closest object in
@@ -374,7 +469,7 @@ def nearest_dr(eta_a, phi_a, eta_b, phi_b):
 
 
 def build_comparison_table_mc(files, scout_collection="ScoutingPFJetRecluster2",
-                               offline_prefix="OfflineJet", fields=None,
+                               offline_prefix=MC_OFFLINE_AK4_PREFIX, fields=None,
                                scout_fields=None, off_fields=None, max_dr=0.4,
                                gentau_collection=None):
     """MC equivalent of build_comparison_table(), for files produced with
@@ -386,11 +481,14 @@ def build_comparison_table_mc(files, scout_collection="ScoutingPFJetRecluster2",
     apply here at all; only Stage 3's dR-matching does, applied directly
     event-by-event within each file.
 
-    offline_prefix="OfflineFatJet" (with scout_collection=
-    "ScoutingFatPFJetRecluster2" or a PUPPI AK8 variant name) does the AK8
-    comparison instead. fields (applied to BOTH sides) defaults to
-    _MC_COMMON_FIELDS, the set present on both OfflineJet/OfflineFatJet and
-    the scouting jet tables (see the branch-name-parity note in
+    offline_prefix defaults to OfflinePuppiJet (AK4 PUPPI, MiniAOD
+    slimmedJetsPuppi -- the same kind of target as data's NanoAOD Jet); a
+    file without that table raises a KeyError naming it (there is no
+    fallback to the CHS OfflineJet table). offline_prefix="OfflineFatJet"
+    (with scout_collection="ScoutingFatPFJetRecluster2" or a PUPPI AK8
+    variant name) does the AK8 comparison instead. fields (applied to BOTH
+    sides) defaults to _MC_COMMON_FIELDS, the set present on both
+    OfflinePuppiJet/OfflineFatJet and the scouting jet tables (see the branch-name-parity note in
     customiseScoutingNanoWithOfflineJets's docstring). For fields that only
     exist on one side -- e.g. hadronFlavour/partonFlavour, offline-only truth
     info with no scouting equivalent -- pass scout_fields/off_fields
@@ -436,6 +534,10 @@ def build_comparison_table_mc(files, scout_collection="ScoutingPFJetRecluster2",
 
     for fpath in files:
         tree = uproot.open(fpath)["Events"]
+        required = {scout_collection: scout_branches, offline_prefix: off_branches}
+        if gentau_collection:
+            required[gentau_collection] = gentau_branches
+        _check_tables_present(tree, fpath, required)
         arrays = tree.arrays(
             scout_branches + off_branches + gentau_branches + ["run", "luminosityBlock", "event"],
             library="ak")

@@ -24,10 +24,10 @@ Scope/caveats (see puppi_recompute.py's docstring for the full derivation):
     neutral-pt-floor firing, not the chi2 math itself).
   - MinNeutralPt/MinNeutralPtSlope's floor needs the event's true
     reconstructed-vertex count (PuppiProducer's iPUProxy), which was never
-    saved as a branch -- approximated here with Pileup_nPU+1 (MC truth
-    pileup-interaction count, not the actual reconstructed-vertex count with
-    its own finite efficiency). Results on this specific axis carry that
-    approximation; MedEtaSF/RMSEtaSF results do not.
+    saved as a branch -- approximated here with 0.5*Pileup_nPU
+    (puppi_recompute.npu_proxy_from_pileup; MC truth pileup-interaction
+    count scaled for the finite HLT vertex efficiency). Results on this
+    specific axis carry that approximation; MedEtaSF/RMSEtaSF results do not.
 """
 
 import os
@@ -38,8 +38,8 @@ import numpy as np
 import fastjet
 
 from . import io, jec
-from .puppi_recompute import recompute_weight, CURRENT_FWD_MED_SF, CURRENT_FWD_RMS_SF, \
-    CURRENT_FWD_MIN_NEUTRAL_PT, CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE
+from .puppi_recompute import recompute_weight, npu_proxy_from_pileup, CURRENT_FWD_MED_SF, \
+    CURRENT_FWD_RMS_SF, CURRENT_FWD_MIN_NEUTRAL_PT, CURRENT_FWD_MIN_NEUTRAL_PT_SLOPE
 
 _JETDEF = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4)
 # matches PFJetParameters_cfi.py defaults used by ak4PFJets (doAreaFastjet=True,
@@ -47,12 +47,26 @@ _JETDEF = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4)
 _AREADEF = fastjet.AreaDefinition(fastjet.active_area, fastjet.GhostedAreaSpec(5.0, 1, 0.01))
 
 
-def load_refit_inputs(files, prefix="ScoutingPuppiCalibCand", step_size="100 MB"):
+def load_refit_inputs(files, prefix="ScoutingPuppiCalibCand", step_size="100 MB",
+                      variant_names=("nominal",), extra_fields=None):
     """pt/eta/phi/mass/charge/pdgId/pvAssocQuality/rawAlpha/alphaMed/alphaRms
     + Pileup_nPU + Rho_fixedGridRhoFastjetAll, jagged/flat per event --
-    everything recompute_weight + reclustering + JEC need."""
+    everything recompute_weight + reclustering + JEC need. variant_names:
+    stored puppiWeight_<variant> columns to load too; extra_fields: extra
+    candidate columns (see io.load_candidates).
+
+    Raises KeyError if `prefix` has no alpha diagnostics (puppiRawAlpha/
+    puppiAlphaMed/puppiAlphaRms): they exist only on the reference variant's
+    candidate table (e.g. ScoutingPuppiCalibTrackMatchedVtxAssocCand for
+    v19+ productions, referenceVariant=ptMax4)."""
     import uproot
-    cand = io.load_candidates(files, ["nominal"], prefix=prefix, step_size=step_size)
+    cand = io.load_candidates(files, list(variant_names), prefix=prefix, step_size=step_size,
+                              extra_fields=extra_fields)
+    missing = [f for f in ("puppiRawAlpha", "puppiAlphaMed", "puppiAlphaRms") if f not in cand.fields]
+    if missing:
+        raise KeyError("candidate table %r has no %s columns -- the alpha diagnostics are only "
+                       "stored on the reference variant's candidate table (pass that table as "
+                       "prefix)" % (prefix, missing))
     extra = uproot.concatenate(
         [f + ":Events" for f in files],
         filter_name=lambda n: n in ("Pileup_nPU", "Rho_fixedGridRhoFastjetAll"),
@@ -61,6 +75,30 @@ def load_refit_inputs(files, prefix="ScoutingPuppiCalibCand", step_size="100 MB"
     nPU = extra["Pileup_nPU"]
     rho = extra["Rho_fixedGridRhoFastjetAll"] if "Rho_fixedGridRhoFastjetAll" in extra.fields else None
     return cand, nPU, rho
+
+
+def attach_sv_idx(cand, files, sv_prefix="ScoutingPuppiCalibCand", step_size="100 MB"):
+    """Return `cand` with an svIdx field. svIdx is stored only on the base
+    ScoutingPuppiCalibCand table; the improved/track-matched candidate tables
+    hold the same particles in the same per-event order (see
+    _addCandidateTable's svIdx doc in scoutingPuppiCalibration_cff.py), so it
+    is joined positionally -- after checking per-event multiplicity and pt
+    agree, so a misalignment fails loudly instead of mislabelling."""
+    if "svIdx" in cand.fields:
+        return cand
+    base = io.load_candidates(files, [], prefix=sv_prefix, step_size=step_size,
+                              extra_fields=["svIdx"])
+    if "svIdx" not in base.fields:
+        raise KeyError("no %s_svIdx column in the input -- needed for the SV leg of the PU-tier "
+                       "rescue" % sv_prefix)
+    if len(base) != len(cand) or not ak.all(ak.num(base["pt"]) == ak.num(cand["pt"])):
+        raise ValueError("%s and the candidate table differ in per-event multiplicity -- "
+                         "cannot join svIdx positionally" % sv_prefix)
+    if not np.allclose(ak.to_numpy(ak.flatten(base["pt"])), ak.to_numpy(ak.flatten(cand["pt"])),
+                       rtol=1e-4, atol=1e-3):
+        raise ValueError("%s and the candidate table differ in candidate pt -- cannot join svIdx "
+                         "positionally" % sv_prefix)
+    return ak.with_field(cand, base["svIdx"], "svIdx")
 
 
 def _delta_r2(eta1, phi1, eta2, phi2):
@@ -149,7 +187,7 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
                          pu_tier_rescue_weight=None, central_eta_edges=None,
                          central_medEtaSF_bins=None, central_minNeutralPtSlope_bins=None,
                          ref_central_eta_edges=None, ref_central_medEtaSF_bins=None,
-                         ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=True,
+                         ptMaxNeutrals=None, ptMaxNeutralsStartSlope=20.0, floor_rescued_pu_tier=False,
                          pu_tier_rescue_eta_max=None, rho_scale=1.0):
     """Returns a jets awkward Array with fields {pt, eta, phi, mass, genJetIdx},
     matching (a subset of) io.load_jets's output shape, so response.py/
@@ -201,7 +239,7 @@ def refit_and_recluster(cand, nPU, genjets, rho=None, medEtaSF=1.0, rmsEtaSF=1.0
     # vs Pileup_nPU+1's 77.7% (ratio 0.85) -- reconstructed-vertex efficiency
     # at HLT is well below 100%, so half the true MC pileup-interaction count
     # is a much closer real-world estimate than "true count + 1".
-    nPU_proxy = 0.5 * nPU
+    nPU_proxy = npu_proxy_from_pileup(nPU)
     nPU_c = ak.broadcast_arrays(nPU_proxy, pt)[0]
 
     weight = recompute_weight(pt, eta, charge, pdgId, pvq, rawAlpha, alphaMed, alphaRms, nPU_c,

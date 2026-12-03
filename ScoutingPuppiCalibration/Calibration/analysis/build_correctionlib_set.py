@@ -7,8 +7,18 @@ how a curve becomes a correctionlib node.
 One Correction per (jet collection, sample); each takes a string "systematic"
 category ("inclusive" plus whatever dedicated categories exist for that
 group, e.g. "b"/"light" for MC truth flavour or "btag"/"nobtag" for
-data-driven tagger-score splits) plus (JetEta, JetPt) of the RAW scouting
-jet, and returns a multiplicative SF: corrected_pt = SF * raw_pt.
+data-driven tagger-score splits) plus (JetEta, JetPt) of the scouting jet as
+stored in the scouting NanoAOD (already JEC-corrected -- see
+correctionlib_export.py), and returns a multiplicative SF:
+corrected_pt = SF * JetPt.
+
+Offline references: data groups use central NanoAOD Jet (AK4 PUPPI) / FatJet
+(AK8 PUPPI); MC AK4 groups use OfflinePuppiJet (MiniAOD slimmedJetsPuppi,
+AK4 PUPPI) and MC AK8 groups OfflineFatJet (slimmedJetsAK8, AK8 PUPPI), so
+every Correction in the set has a PUPPI offline target. MC AK4 comparison
+tables/curves made before run_mc_offline_comparison.py's default moved from
+OfflineJet (slimmedJets = AK4 CHS) to OfflinePuppiJet must be regenerated
+before rebuilding this set.
 
 MC groups' "inclusive" curve is derived here on the fly (never saved
 separately by run_flavor_correction.py) from the same comparison table the
@@ -49,7 +59,8 @@ GROUPS = [
     {
         "name": "AK4_plain_MC",
         "description": ("HH->bbtautau MC (v7, GenVisTau-enabled): ScoutingPFJetRecluster2 "
-                         "(plain PUPPI-reclustered AK4) vs offline OfflineJet response "
+                         "(plain AK4: all scouting PF candidates, no PUPPI weighting, no CHS) "
+                         "vs offline AK4 PUPPI OfflinePuppiJet (slimmedJetsPuppi) response "
                          "correction. Categories: inclusive, b/light (truth off_hadronFlavour), "
                          "tau/nontau (gen-matched hadronic tau, dR(offline jet, GenVisTau) < 0.4)."),
         "table": "results/mc_offline_comparison_hhbbtautau_v7_ak4.npz",
@@ -63,7 +74,8 @@ GROUPS = [
     {
         "name": "AK4_CHS_MC",
         "description": ("HH->bbtautau MC (v7, GenVisTau-enabled): ScoutingPFJetReclusterCHS "
-                         "(CHS AK4) vs offline OfflineJet response correction. Categories: "
+                         "(CHS AK4) vs offline AK4 PUPPI OfflinePuppiJet (slimmedJetsPuppi) "
+                         "response correction. Categories: "
                          "inclusive, b/light (truth off_hadronFlavour), tau/nontau "
                          "(gen-matched hadronic tau, dR(offline jet, GenVisTau) < 0.4)."),
         "table": "results/mc_offline_comparison_hhbbtautau_v7_ak4chs.npz",
@@ -77,7 +89,8 @@ GROUPS = [
     {
         "name": "AK8_MC",
         "description": ("HH->bbtautau MC (v7, GenVisTau-enabled): ScoutingFatPFJetRecluster "
-                         "(AK8) vs offline OfflineFatJet response correction. Categories: "
+                         "(plain AK8, no PUPPI weighting) vs offline AK8 PUPPI OfflineFatJet "
+                         "(slimmedJetsAK8) response correction. Categories: "
                          "inclusive, b/light (truth off_hadronFlavour), tau/nontau "
                          "(gen-matched hadronic tau, dR(offline jet, GenVisTau) < 0.4). Note: "
                          "AK8 response has a much larger low-pt (< ~150 GeV) bias than AK4 -- "
@@ -95,7 +108,8 @@ GROUPS = [
         "description": ("Real 2024G+H+I JetMET/Muon data (the run period used for analysis "
                          "as of this derivation -- see AK4_plain_Data2025C_ref for the 2025C "
                          "single-era reference point instead): ScoutingPFJetRecluster2 (plain "
-                         "PUPPI-reclustered AK4) vs central offline NanoAOD Jet response "
+                         "AK4: all scouting PF candidates, no PUPPI weighting, no CHS) vs "
+                         "central offline NanoAOD Jet (AK4 PUPPI) response "
                          "correction, matched by (run, luminosityBlock, event). No truth "
                          "flavour in data -- categories are inclusive, btag/nobtag (offline "
                          "UParT b-tag score off_btagUParTAK4B >= 0.5). 2024G/H/I were checked "
@@ -112,8 +126,8 @@ GROUPS = [
     {
         "name": "AK4_CHS_Data2024",
         "description": ("Real 2024G+H+I JetMET/Muon data: ScoutingPFJetReclusterCHS (CHS "
-                         "AK4) vs central offline NanoAOD Jet response correction, matched "
-                         "by (run, luminosityBlock, event). Categories: inclusive, btag/"
+                         "AK4) vs central offline NanoAOD Jet (AK4 PUPPI) response correction, "
+                         "matched by (run, luminosityBlock, event). Categories: inclusive, btag/"
                          "nobtag (offline UParT b-tag score off_btagUParTAK4B >= 0.5)."),
         "table": "results/data_matching_periods/2024_ak4chs_tagger.npz",
         "categories": {
@@ -123,8 +137,9 @@ GROUPS = [
     },
     {
         "name": "AK8_Data2024",
-        "description": ("Real 2024G+H+I JetMET/Muon data: ScoutingFatPFJetRecluster (AK8) "
-                         "vs central offline NanoAOD FatJet response correction, matched by "
+        "description": ("Real 2024G+H+I JetMET/Muon data: ScoutingFatPFJetRecluster (plain "
+                         "AK8) vs central offline NanoAOD FatJet (AK8 PUPPI) response "
+                         "correction, matched by "
                          "(run, luminosityBlock, event). Categories: inclusive, btag/nobtag "
                          "(offline ParticleNet score off_particleNet_XbbVsQCD >= 0.5 -- 2024 "
                          "offline NanoAOD predates the GlobalParT tagger used for the 2025C "
@@ -143,8 +158,9 @@ GROUPS = [
                          "alongside AK4_plain_Data2024, the current analysis's primary data "
                          "correction -- 2025C is NOT combined with 2024 since it showed a "
                          "systematic scale/resolution offset from 2024G/H/I, see "
-                         "plot_era_stability.py): ScoutingPFJetRecluster2 (plain PUPPI-"
-                         "reclustered AK4) vs central offline NanoAOD Jet response "
+                         "plot_era_stability.py): ScoutingPFJetRecluster2 (plain AK4: no "
+                         "PUPPI weighting, no CHS) vs central offline NanoAOD Jet (AK4 PUPPI) "
+                         "response "
                          "correction, matched by (run, luminosityBlock, event). Categories: "
                          "inclusive, btag/nobtag (offline UParT b-tag score "
                          "off_btagUParTAK4B >= 0.5)."),
@@ -158,7 +174,8 @@ GROUPS = [
         "name": "AK4_CHS_Data2025C_ref",
         "description": ("Real 2025C JetMET/Muon data (single-era reference, see "
                          "AK4_plain_Data2025C_ref): ScoutingPFJetReclusterCHS (CHS AK4) "
-                         "vs central offline NanoAOD Jet response correction, matched by "
+                         "vs central offline NanoAOD Jet (AK4 PUPPI) response correction, "
+                         "matched by "
                          "(run, luminosityBlock, event). Categories: inclusive, btag/nobtag "
                          "(offline UParT b-tag score off_btagUParTAK4B >= 0.5)."),
         "table": "results/data_matching_periods/2025C_ak4chs_tagger.npz",
@@ -170,8 +187,9 @@ GROUPS = [
     {
         "name": "AK8_Data2025C_ref",
         "description": ("Real 2025C JetMET/Muon data (single-era reference, see "
-                         "AK4_plain_Data2025C_ref): ScoutingFatPFJetRecluster (AK8) vs "
-                         "central offline NanoAOD FatJet response correction, matched by "
+                         "AK4_plain_Data2025C_ref): ScoutingFatPFJetRecluster (plain AK8) vs "
+                         "central offline NanoAOD FatJet (AK8 PUPPI) response correction, "
+                         "matched by "
                          "(run, luminosityBlock, event). Categories: inclusive, btag/nobtag "
                          "(offline ParT score off_globalParT3_Xbb >= 0.5)."),
         "table": "results/data_matching_periods/2025C_tagger_ak8.npz",
@@ -201,7 +219,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", default="results/scoutingPUPPI_corrections.json.gz")
     parser.add_argument("--n-pt-eval", type=int, default=60,
-        help="Number of log-spaced raw-pt bins baked into each correctionlib "
+        help="Number of log-spaced jet-pt bins baked into each correctionlib "
              "MultiBinning (default 60 -- finer than the ~12 bins the response "
              "curves themselves use, see correctionlib_export.py docstring).")
     args = parser.parse_args()
@@ -213,10 +231,13 @@ def main():
 
     cset = cs.CorrectionSet(
         schema_version=2,
-        description=("Scouting PUPPI/CHS AK4 and AK8 jet pt corrections, derived from "
-                      "dR-matched scouting-vs-offline jets (HH->bbtautau MC for truth-flavour "
-                      "and gen-tau categories, real 2025C data for tagger-score categories). "
-                      "See ScoutingPuppiCalibration/Calibration/analysis/jet_correction.py "
+        description=("Scouting jet pt corrections for plain (unweighted) and CHS AK4 and "
+                      "plain AK8 scouting jets, derived from dR-matched scouting-vs-offline "
+                      "PUPPI jets (HH->bbtautau MC for truth-flavour and gen-tau categories; "
+                      "real data for tagger-score categories: 2024G+H+I combined as the primary "
+                      "*_Data2024 set, 2025C as the separate *_Data2025C_ref single-era "
+                      "reference). Inputs: the scouting NanoAOD's stored (JEC-corrected) jet "
+                      "pt/eta. See ScoutingPuppiCalibration/Calibration/analysis/jet_correction.py "
                       "for the derivation method."),
         corrections=corrections,
     )

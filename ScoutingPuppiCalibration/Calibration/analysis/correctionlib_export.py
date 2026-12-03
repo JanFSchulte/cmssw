@@ -8,17 +8,24 @@ Why a MultiBinning and not something that reproduces derive_response_curve's
 own machinery exactly: derive_response_curve()/apply_correction_inverted()
 work in two steps -- (1) bin the TRUE reference pt (off_pt) to build
 R(true_pt, eta) = median(scout_pt/off_pt) free of reco-pt migration bias, (2)
-invert it per-jet by fixed-point iteration, since only the RAW (reco) pt is
-available at application time. correctionlib's node types (Binning,
-MultiBinning, Category, Formula, ...) are direct lookups/formulas -- there is
-no node that runs an iterative solve. So step (2) is done ONCE here, ahead of
-time, on a fine grid of raw pt: for each (eta, raw_pt) grid cell,
+invert it per-jet, since only the scouting jet's own reco pt is available at
+application time. correctionlib's node types (Binning, MultiBinning,
+Category, Formula, ...) are direct lookups/formulas -- there is no node that
+runs an iterative solve. So step (2) is done ONCE here, ahead of time, on a
+fine grid of scouting jet pt: for each (eta, jet_pt) grid cell,
 apply_correction_inverted() gives the same corrected pt this analysis code
-would produce for a jet born at that (raw_pt, eta), and the cell's SF is
-corrected_pt / raw_pt. This is exactly how standard JEC corrections are
-delivered too (a lookup/formula keyed on RAW jet pt and eta) -- baking a
-one-time numerical solve into a delivered pt-dependent table/formula is
-standard practice, not a shortcut specific to this analysis.
+would produce for a jet with that (jet_pt, eta), and the cell's SF is
+corrected_pt / jet_pt. Baking a one-time numerical solve into a delivered
+pt/eta lookup is standard practice (JEC payloads are delivered the same
+way), not a shortcut specific to this analysis.
+
+What "jet pt" means here: scout_pt in the comparison tables is the scouting
+NanoAOD's own <collection>_pt branch (data_matching._SCOUT_FIELDS /
+_MC_COMMON_FIELDS), which is ALREADY JEC-corrected by the scouting
+production; rawFactor is never used to undo it (see jet_correction.py). So
+the payload's JetPt/JetEta inputs are that stored, JEC-corrected pt and eta
+-- the correction is applied on top of the scouting JEC, like a residual,
+NOT to the raw (uncorrected) pt.
 
 The grid uses n_pt_eval log-spaced pt bins (finer than derive_response_curve's
 own ~12 pt_bins) so the baked step-function lookup tracks the original
@@ -35,7 +42,7 @@ import jet_correction
 
 # Fixed, generous pt range for the baked fine grid -- deliberately NOT each
 # curve's own pt_bins[0]/[-1]. Some curves are derived over a much narrower
-# range than "any raw jet pt a user might query" (e.g. the AK8 b-tag data
+# range than "any jet pt a user might query" (e.g. the AK8 b-tag data
 # category only has calibrated bins from 200-1000 GeV, since boosted/AK8
 # b-tagged jets don't exist below ~200 GeV) -- apply_correction_inverted()
 # already extrapolates correctly beyond ITS OWN pt_bins-derived boundary for
@@ -57,9 +64,10 @@ PT_EVAL_RANGE = (10.0, 2000.0)
 def response_curve_to_multibinning(curve, n_pt_eval=60,
                                     eta_var="JetEta", pt_var="JetPt"):
     """Bake a derive_response_curve() map (defined in TRUE pt) into a
-    correctionlib MultiBinning keyed on RAW (reco) pt and eta -- see module
+    correctionlib MultiBinning keyed on the scouting jet's reco pt and eta
+    as stored in the scouting NanoAOD (JEC-corrected) -- see module
     docstring. Returns a correctionlib.schemav2.MultiBinning whose evaluate()
-    gives the multiplicative SF to apply to a raw jet's pt."""
+    gives the multiplicative SF to apply to that stored jet pt."""
     eta_edges = np.asarray(curve["eta_bins"], dtype=float)
     pt_lo, pt_hi = PT_EVAL_RANGE
     pt_edges = np.geomspace(pt_lo, pt_hi, n_pt_eval + 1)
@@ -108,10 +116,13 @@ def build_correction(name, description, curves_by_category, n_pt_eval=60,
             cs.Variable(name=category_var, type="string",
                         description="Category the response map was derived for: %s"
                                      % ", ".join(sorted(curves_by_category))),
-            cs.Variable(name=eta_var, type="real", description="Raw scouting jet eta"),
-            cs.Variable(name=pt_var, type="real", description="Raw scouting jet pt [GeV]"),
+            cs.Variable(name=eta_var, type="real",
+                        description="Scouting jet eta, as stored in the scouting NanoAOD (<collection>_eta)"),
+            cs.Variable(name=pt_var, type="real",
+                        description="JEC-corrected scouting jet pt [GeV], as stored in the scouting "
+                                    "NanoAOD (<collection>_pt) -- not the raw pt"),
         ],
         output=cs.Variable(name="correction", type="real",
-                            description="Multiplicative factor: corrected_pt = correction * raw_pt"),
+                            description="Multiplicative factor: corrected_pt = correction * JetPt"),
         data=data,
     )

@@ -254,6 +254,9 @@ def main():
         help="Directory for staged inputs, matches.npz, manifest.txt, chunks/, "
              "logs/, proxy/ -- must be on /depot (NFS), not /tmp (node-local, "
              "invisible to compute nodes).")
+    parser.add_argument("--fail-on-offline-error", action="store_true",
+        help="Abort Stage 2 if any candidate offline file cannot be read (default: "
+             "warn with file name + error, skip it, and print the count of skipped files).")
     parser.add_argument("--output", required=True, help="Final merged .npz path.")
     parser.add_argument("--account", default=DEFAULT_ACCOUNT)
     parser.add_argument("--partition", default=DEFAULT_PARTITION)
@@ -314,7 +317,8 @@ def main():
         print("  %d candidate offline file(s)" % len(offline_files), flush=True)
         matches_df = data_matching.match_offline_files(
             scout_df, offline_files, redirector=args.redirector,
-            max_workers=args.max_workers, cache_dir=os.path.join(work_dir, "offline_key_cache"))
+            max_workers=args.max_workers, cache_dir=os.path.join(work_dir, "offline_key_cache"),
+            fail_on_error=args.fail_on_offline_error)
         print("  %d matched event(s)" % len(matches_df), flush=True)
 
         if len(matches_df) == 0:

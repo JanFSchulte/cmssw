@@ -9,10 +9,11 @@ under the same inclusive map.
 
 Two ways to split into categories:
   1. Truth flavour (MC only, default): a comparison table with an integer
-     flavour field already attached (e.g. off_hadronFlavour, added to
-     OfflineJet/OfflineFatJet by scoutingToMiniAODDerivedCollections_cff.py
-     and carried through by run_mc_offline_comparison.py's --off-fields
-     hadronFlavour). Categories = b (==5) vs light (==0).
+     flavour field already attached (e.g. off_hadronFlavour of the offline
+     reference jet -- OfflinePuppiJet (AK4 PUPPI, run_mc_offline_comparison.py's
+     default) or OfflineFatJet (AK8 PUPPI) -- carried through by
+     run_mc_offline_comparison.py's --off-fields hadronFlavour). Categories =
+     b (==5) vs light (==0).
   2. Tagger score threshold (--score-field/--score-threshold): works on data
      too, since it's a reconstructed discriminator, not truth -- e.g.
      off_btagUParTAK4B (offline UParT b-tag score) or
@@ -101,7 +102,8 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--table", required=True,
         help=".npz comparison table with an off_hadronFlavour field (e.g. from "
-             "run_mc_offline_comparison.py --off-fields hadronFlavour partonFlavour)")
+             "run_mc_offline_comparison.py --off-fields hadronFlavour partonFlavour, whose "
+             "AK4 offline reference defaults to OfflinePuppiJet = AK4 PUPPI)")
     parser.add_argument("--label", default="jets")
     parser.add_argument("--outdir", required=True)
     parser.add_argument("--category-field", default="off_hadronFlavour",

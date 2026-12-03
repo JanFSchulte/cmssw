@@ -77,6 +77,9 @@ def main():
              "to make repeat runs over the same candidate files -- e.g. while tuning "
              "--max-dr or --scout-collection -- skip the xrootd scan entirely on a cache "
              "hit.")
+    parser.add_argument("--fail-on-offline-error", action="store_true",
+        help="Abort Stage 2 if any candidate offline file cannot be read (default: "
+             "warn with file name + error, skip it, and print the count of skipped files).")
     parser.add_argument("--output", required=True, help="Output .npz path.")
     args = parser.parse_args()
 
@@ -95,7 +98,8 @@ def main():
 
     matches_df = data_matching.match_offline_files(
         scout_df, offline_files, redirector=args.redirector,
-        max_workers=args.max_workers, cache_dir=args.cache_dir)
+        max_workers=args.max_workers, cache_dir=args.cache_dir,
+        fail_on_error=args.fail_on_offline_error)
     print("  %d matched events" % len(matches_df))
 
     print("Stage 3: extracting jets and dR-matching matched events...")
