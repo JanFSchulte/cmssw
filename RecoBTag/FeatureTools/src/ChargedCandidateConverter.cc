@@ -66,9 +66,6 @@ namespace btagbtvdeep {
     c_pf_features.dxysig = c_pf->bestTrack() ? catch_infs(c_pf->dxy() / c_pf->dxyError()) : 0;
     c_pf_features.dzsig = c_pf->bestTrack() ? catch_infs(c_pf->dz() / c_pf->dzError()) : 0;
 
-    c_pf_features.qdotp = c_pf->charge() * c_pf->pt();
-    c_pf_features.qoverp = c_pf->charge() / c_pf->pt();
-    c_pf_features.tau_signal = 0;
 
     c_pf_features.pdgID = pdgIdToFeature(c_pf->pdgId(), c_pf->charge());
   }
@@ -122,9 +119,6 @@ namespace btagbtvdeep {
     c_pf_features.dxysig = c_pf->bestTrack() ? catch_infs(dxy / c_pf->dxyError()) : 0;
     c_pf_features.dzsig = c_pf->bestTrack() ? catch_infs(dz / c_pf->dzError()) : 0;
 
-    c_pf_features.qdotp = c_pf->charge() * c_pf->pt();
-    c_pf_features.qoverp = c_pf->charge() / c_pf->pt();
-    c_pf_features.tau_signal = 0;
     c_pf_features.pdgID = pdgIdToFeature(c_pf->pdgId(), c_pf->charge());
   }
 

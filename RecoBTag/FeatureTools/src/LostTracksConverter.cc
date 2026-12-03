@@ -22,10 +22,6 @@ namespace btagbtvdeep {
     lt_features.numberOfPixelHits = catch_infs(c_pf->numberOfPixelHits(), -1);
     lt_features.numberOfStripHits = catch_infs(c_pf->stripLayersWithMeasurement(), -1);
 
-    lt_features.HadFrac = c_pf->hcalFraction();
-    lt_features.CaloFrac = c_pf->caloFraction();
-
-    lt_features.dz = c_pf->dz();
     lt_features.px = c_pf->px();
     lt_features.py = c_pf->py();
     lt_features.pz = c_pf->pz();
@@ -42,27 +38,6 @@ namespace btagbtvdeep {
       lt_features.chi2 = catch_infs_and_bound(-1, 300, -1, 300);
       lt_features.quality = (1 << reco::TrackBase::loose);
     }
-
-    float pdgid_;
-    if (abs(c_pf->pdgId()) == 11 and c_pf->charge() != 0) {
-      pdgid_ = 0.0;
-    } else if (abs(c_pf->pdgId()) == 13 and c_pf->charge() != 0) {
-      pdgid_ = 1.0;
-    } else if (abs(c_pf->pdgId()) == 22 and c_pf->charge() == 0) {
-      pdgid_ = 2.0;
-    } else if (abs(c_pf->pdgId()) != 22 and c_pf->charge() == 0 and abs(c_pf->pdgId()) != 1 and
-               abs(c_pf->pdgId()) != 2) {
-      pdgid_ = 3.0;
-    } else if (abs(c_pf->pdgId()) != 11 and abs(c_pf->pdgId()) != 13 and c_pf->charge() != 0) {
-      pdgid_ = 4.0;
-    } else if (c_pf->charge() == 0 and abs(c_pf->pdgId()) == 1) {
-      pdgid_ = 5.0;
-    } else if (c_pf->charge() == 0 and abs(c_pf->pdgId()) == 2) {
-      pdgid_ = 6.0;
-    } else {
-      pdgid_ = 7.0;
-    }
-    lt_features.pdgID = pdgid_;
   }
   void recoCandidateToFeatures(const reco::PFCandidate* c_pf,
                                const reco::Jet& jet,
@@ -98,7 +73,6 @@ namespace btagbtvdeep {
     lt_features.lostInnerHits = 2;
     lt_features.numberOfPixelHits = catch_infs(pseudo_track.hitPattern().numberOfValidPixelHits(), -1);
     lt_features.numberOfStripHits = catch_infs(pseudo_track.hitPattern().stripLayersWithMeasurement(), -1);
-    lt_features.dz = catch_infs(pseudo_track.dz(pv->position()));
   }
 
 }  // namespace btagbtvdeep

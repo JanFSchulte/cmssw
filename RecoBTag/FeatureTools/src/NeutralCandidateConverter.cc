@@ -13,7 +13,6 @@ namespace btagbtvdeep {
 
     n_pf_features.hadFrac = n_pf->hcalFraction();
     n_pf_features.puppiw = puppiw;
-    n_pf_features.tau_signal = 0;
   }
 
   void recoCandidateToFeatures(const reco::PFCandidate* n_pf,
