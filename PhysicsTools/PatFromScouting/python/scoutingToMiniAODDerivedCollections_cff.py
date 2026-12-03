@@ -539,7 +539,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         max_jet_eta = cms.double(2.5),
         mightGet = cms.optional.untracked.vstring
       )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingv2Producer',
+    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
         src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos'),
         input_names = cms.vstring(
           'input_1',
@@ -561,7 +561,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
     )
     unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
         process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer',
+        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
             Client = cms.PSet(
                 mode = cms.string("Async"),
                 timeout = cms.untracked.uint32(500),
@@ -575,11 +575,10 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             ),
             src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.src,
             input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.input_names,
-            output_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.output_names,
             flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.flav_names,
         )
     )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingv2Producer',
+    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
         src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos'),
         input_names = cms.vstring(
           'input_1',
@@ -601,7 +600,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
     )
     unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
         process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer',
+        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
             Client = cms.PSet(
                 mode = cms.string("Async"),
                 timeout = cms.untracked.uint32(500),
@@ -615,7 +614,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             ),
             src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.src,
             input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.input_names,
-            output_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.output_names,
             flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.flav_names,
         )
     )
@@ -840,7 +838,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         max_jet_eta = cms.double(2.5),
         mightGet = cms.optional.untracked.vstring
       )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingv2Producer',
+    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
         src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS'),
         input_names = cms.vstring(
           'input_1',
@@ -862,7 +860,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
     )
     unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
         process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer',
+        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
             Client = cms.PSet(
                 mode = cms.string("Async"),
                 timeout = cms.untracked.uint32(500),
@@ -876,7 +874,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             ),
             src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.src,
             input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.input_names,
-            output_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.output_names,
             flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.flav_names,
         )
     )

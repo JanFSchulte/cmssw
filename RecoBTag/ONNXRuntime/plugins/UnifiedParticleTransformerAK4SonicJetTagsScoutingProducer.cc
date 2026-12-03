@@ -7,6 +7,7 @@
 
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/Utilities/interface/StreamID.h"
+#include "FWCore/Utilities/interface/Exception.h"
 
 #include "DataFormats/BTauReco/interface/JetTag.h"
 
@@ -19,10 +20,10 @@
 #include "RecoBTag/ONNXRuntime/interface/tensor_fillers.h"
 #include "RecoBTag/ONNXRuntime/interface/tensor_configs.h"
 
-class UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer : public TritonEDProducer<> {
+class UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer : public TritonEDProducer<> {
 public:
-  explicit UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer(const edm::ParameterSet &);
-  ~UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer() override;
+  explicit UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer(const edm::ParameterSet &);
+  ~UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer() override;
 
   void acquire(edm::Event const &iEvent, edm::EventSetup const &iSetup, Input &iInput) override;
 
@@ -36,65 +37,54 @@ private:
   const edm::EDGetTokenT<TagInfoCollection> src_;
   std::vector<std::string> flav_names_;
   std::vector<std::string> input_names_;
-  std::vector<std::string> output_names_;
 
   bool skippedInference_ = false;
 
-  // the scouting v2 model only takes 4 real inputs (charged candidates, neutral candidates,
+  // the scouting models only take 4 real inputs (charged candidates, neutral candidates,
   // vertices, lost tracks) -- the *4Vec groups defined in ScoutingUparT::InputFeatures are unused,
-  // matching UnifiedParticleTransformerAK4ONNXJetTagsScoutingv2Producer.cc
+  // matching UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer.cc
   static const std::vector<ScoutingUparT::InputFeatures> active_features_;
 };
 
-const std::vector<ScoutingUparT::InputFeatures> UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::active_features_{
-    ScoutingUparT::kChargedCandidates,
-    ScoutingUparT::kNeutralCandidates,
-    ScoutingUparT::kVertices,
-    ScoutingUparT::kLostTracks};
+const std::vector<ScoutingUparT::InputFeatures>
+    UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::active_features_{ScoutingUparT::kChargedCandidates,
+                                                                                ScoutingUparT::kNeutralCandidates,
+                                                                                ScoutingUparT::kVertices,
+                                                                                ScoutingUparT::kLostTracks};
 
-UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer(
+UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer(
     const edm::ParameterSet &iConfig)
     : TritonEDProducer<>(iConfig),
       src_(consumes<TagInfoCollection>(iConfig.getParameter<edm::InputTag>("src"))),
       flav_names_(iConfig.getParameter<std::vector<std::string>>("flav_names")),
-      input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")),
-      output_names_(iConfig.getParameter<std::vector<std::string>>("output_names")) {
+      input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")) {
+  if (input_names_.size() != active_features_.size())
+    throw cms::Exception("Configuration") << "UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer: expected "
+                                          << active_features_.size() << " input_names, got " << input_names_.size();
   // get output names from flav_names
   for (const auto &flav_name : flav_names_) {
     produces<JetTagCollection>(flav_name);
   }
 }
 
-UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::~UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer() {}
-
-void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::fillDescriptions(
-    edm::ConfigurationDescriptions &descriptions) {
-  // pfUnifiedParticleTransformerAK4SonicJetTagsScoutingV2
-  edm::ParameterSetDescription desc;
-  TritonClient::fillPSetDescription(desc);
-  desc.add<edm::InputTag>("src", edm::InputTag("pfUnifiedParticleTransformerAK4TagInfos"));
-  desc.add<std::vector<std::string>>("input_names", {"input_1", "input_2", "input_3", "input_4"});
-  desc.add<std::vector<std::string>>("output_names", {"softmax"});
-  desc.add<std::vector<std::string>>(
-      "flav_names",
-      std::vector<std::string>{"probb",
-                               "probbb",
-                               "problepb",
-                               "probc",
-                               "probs",
-                               "probu",
-                               "probd",
-                               "probg",
-                               "ptcorr",
-                               "ptreshigh",
-                               "ptreslow"});
-
-  descriptions.add("pfUnifiedParticleTransformerAK4SonicJetTagsScoutingV2", desc);
+UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::~UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer() {
 }
 
-void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::acquire(edm::Event const &iEvent,
-                                                                          edm::EventSetup const &iSetup,
-                                                                          Input &iInput) {
+void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::fillDescriptions(
+    edm::ConfigurationDescriptions &descriptions) {
+  edm::ParameterSetDescription desc;
+  TritonClient::fillPSetDescription(desc);
+  desc.add<edm::InputTag>("src", edm::InputTag("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos"));
+  desc.add<std::vector<std::string>>("input_names", {"input_1", "input_2", "input_3", "input_4"})
+      ->setComment("model inputs for charged candidates, neutral candidates, secondary vertices and lost tracks");
+  desc.add<std::vector<std::string>>("flav_names", {"probb", "probbb", "probleptonicB", "probc", "probuds", "probg"})
+      ->setComment("labels of the model output classes, in output order");
+  descriptions.addWithDefaultLabel(desc);
+}
+
+void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::acquire(edm::Event const &iEvent,
+                                                                        edm::EventSetup const &iSetup,
+                                                                        Input &iInput) {
   edm::Handle<TagInfoCollection> tag_infos;
   iEvent.getByToken(src_, tag_infos);
   client_->setBatchSize(tag_infos->size());
@@ -102,14 +92,9 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::acquire(edm::E
   if (tag_infos->empty())
     return;
 
-  // Unlike the non-scouting (V01) UParT model, the scouting v2 ONNX models were exported with a fixed
-  // (non-dynamic) candidate-count axis per input -- see get_input_sizes()'s use_dynamic_axes_==false
-  // branch in UnifiedParticleTransformerAK4ONNXJetTagsScoutingv2Producer.cc, and the Triton config.pbtxt
-  // in RecoBTag/CombinedScouting/data/models/, which declare fixed dims (32/32/4/8) rather than -1. So,
-  // unlike the non-scouting Sonic producer, the tensors sent to the server must always be padded up to
-  // the full accepted size -- sizing per-event to the actual max candidate count (as the non-scouting
-  // producer does) would send a shape the server rejects whenever an event's jets have fewer candidates
-  // than the accepted maximum.
+  // The scouting models have fixed input sizes (32/32/4/8 candidates, see the Triton config.pbtxt in
+  // RecoBTag/CombinedScouting/data/models/), so the tensors are always padded to the full accepted size,
+  // unlike the non-scouting Sonic producer, which sizes them per event.
   bool any_candidates = false;
   for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n) {
     const auto &features = ((*tag_infos)[jet_n]).features();
@@ -159,9 +144,9 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::acquire(edm::E
   }
 }
 
-void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::produce(edm::Event &iEvent,
-                                                                          const edm::EventSetup &iSetup,
-                                                                          Output const &iOutput) {
+void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::produce(edm::Event &iEvent,
+                                                                        const edm::EventSetup &iSetup,
+                                                                        Output const &iOutput) {
   edm::Handle<TagInfoCollection> tag_infos;
   iEvent.getByToken(src_, tag_infos);
 
@@ -213,4 +198,4 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer::produce(edm::E
 }
 
 //define this as a plug-in
-DEFINE_FWK_MODULE(UnifiedParticleTransformerAK4SonicJetTagsScoutingV2Producer);
+DEFINE_FWK_MODULE(UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer);
