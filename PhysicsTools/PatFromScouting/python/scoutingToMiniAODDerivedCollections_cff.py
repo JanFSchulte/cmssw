@@ -531,6 +531,11 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidates", "vtxass", pName),
         quality = cms.InputTag("packedPFCandidates", "quality", pName),
+        # compute the features from the pat::PackedCandidates of the jet constituents, i.e. from the same
+        # objects (and with the same packed precision and pseudo-tracks) the DeepNtuplizer training inputs
+        # are computed from; customizeForScoutingPuppiCandidateWeightEmbedding retargets this to the
+        # PUPPI-weighted clone
+        packed_candidates_association = cms.InputTag("packedPFCandidates", "", pName),
         fallback_puppi_weight = cms.bool(True),
         fallback_vertex_association = cms.bool(True),
         is_weighted_jet = cms.bool(False),
@@ -830,6 +835,8 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidatesCHS", "vtxass", pName),
         quality = cms.InputTag("packedPFCandidatesCHS", "quality", pName),
+        # see scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos
+        packed_candidates_association = cms.InputTag("packedPFCandidatesCHS", "", pName),
         fallback_puppi_weight = cms.bool(True),
         fallback_vertex_association = cms.bool(True),
         is_weighted_jet = cms.bool(False),
@@ -1409,6 +1416,8 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
         slimmedCandidateSecondaryVertices (SVs are always built from these,
         regardless of which jet collection a given ntuplizer config
         actually reads).
+      - "packedPFCandidatesCHS": the CHS collection that feeds slimmedJetsCHS
+        (the CHS AK4 jets).
       - "packedPFCandidatesTrackMatchedVtxAssoc": the SAME collection
         process.scoutingPuppi itself reads from -- i.e. the PUPPI jets'
         OWN constituent collection. Embedding here is a trivial 1:1
@@ -1420,17 +1429,20 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
         MiniAOD PackedCandidates natively carry puppiWeight() alongside
         their unweighted p4.
 
-    Redirects whichever of slimmedJets/slimmedJetsAK8/slimmedJetsPUPPI/
-    slimmedJetsAK8PUPPI/slimmedSecondaryVertices/
-    slimmedCandidateSecondaryVertices already exist in the process and are
-    appropriate for the chosen target.
+    Redirects whichever of slimmedJets/slimmedJetsAK8/slimmedJetsCHS/
+    slimmedJetsPUPPI/slimmedJetsAK8PUPPI/slimmedSecondaryVertices/
+    slimmedCandidateSecondaryVertices and the AK4 UParT tag infos of the
+    plain and CHS jets already exist in the process and are appropriate for
+    the chosen target, so that the tagger inputs carry the same PUPPI weights
+    as the DeepNtuplizer training inputs.
     """
-    if candSrcTarget not in ("packedPFCandidates", "packedPFCandidatesTrackMatchedVtxAssoc"):
-        raise ValueError("Unknown candSrcTarget %r (expected packedPFCandidates or "
-                          "packedPFCandidatesTrackMatchedVtxAssoc)" % candSrcTarget)
+    outputMods = {"packedPFCandidates": "packedPFCandidatesPuppiWeighted",
+                  "packedPFCandidatesCHS": "packedPFCandidatesCHSPuppiWeighted",
+                  "packedPFCandidatesTrackMatchedVtxAssoc": "packedPFCandidatesTrackMatchedVtxAssocPuppiWeighted"}
+    if candSrcTarget not in outputMods:
+        raise ValueError("Unknown candSrcTarget %r (expected one of %s)" % (candSrcTarget, ", ".join(outputMods)))
 
-    outputMod = "packedPFCandidatesPuppiWeighted" if candSrcTarget == "packedPFCandidates" \
-        else "packedPFCandidatesTrackMatchedVtxAssocPuppiWeighted"
+    outputMod = outputMods[candSrcTarget]
     if not hasattr(process, outputMod):
         setattr(process, outputMod, cms.EDProducer("ScoutingPuppiWeightedPackedCandidateProducer",
             packedCandidates = cms.InputTag(candSrcTarget, "", pName),
@@ -1463,6 +1475,13 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
             process.slimmedSecondaryVertices.packedPFCandidates = weightedTag
         if hasattr(process, "slimmedCandidateSecondaryVertices"):
             process.slimmedCandidateSecondaryVertices.packedPFCandidates = weightedTag
+        if hasattr(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos"):
+            process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos.packed_candidates_association = weightedTag
+    elif candSrcTarget == "packedPFCandidatesCHS":
+        if hasattr(process, "slimmedJetsCHS"):
+            process.slimmedJetsCHS.packedPFCandidates = weightedTag
+        if hasattr(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS"):
+            process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS.packed_candidates_association = weightedTag
     else:
         if hasattr(process, "slimmedJetsPUPPI"):
             process.slimmedJetsPUPPI.packedPFCandidates = weightedTag
@@ -1634,6 +1653,12 @@ def customiseScoutingNanoDerived(process, pName):
     process = customizeForScoutingAK4PuppiJets(process, pName)
     process = customizeForScoutingAK8PuppiJets(process, pName)
     process = customizeForScoutingPuppiMET(process, pName)
+    # PUPPI weights embedded into the packed candidates of the plain and CHS jets and of the SVs, as in the
+    # DeepNtuplizer configs, so that the UParT tag infos see the same candidates as the training inputs
+    process = customizeForScoutingPuppiCandidateWeightEmbedding(process, pName)
+    process = customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTarget="packedPFCandidatesCHS")
+    process.scoutingNanoSequence.associate(cms.Task(process.packedPFCandidatesPuppiWeighted,
+                                                    process.packedPFCandidatesCHSPuppiWeighted))
     process.scoutingNanoSequence.associate(process.scoutingPFJetReclusterPUPPITask)
     process.scoutingNanoSequence.associate(process.scoutingPFJetReclusterPUPPIMCTask)
     process.scoutingNanoSequence.associate(process.scoutingFatPFJetReclusterPUPPITask)
