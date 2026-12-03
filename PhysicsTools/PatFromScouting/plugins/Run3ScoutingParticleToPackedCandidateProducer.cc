@@ -87,7 +87,6 @@ Run3ScoutingParticleToPackedCandidateProducer::Run3ScoutingParticleToPackedCandi
   produces<reco::PFCandidateCollection>("recoCands");
   produces<pat::PackedCandidateCollection>();
   produces<edm::Association<pat::PackedCandidateCollection>>();
-  produces<edm::ValueMap<int>>("quality");
   produces<edm::ValueMap<int>>("vtxass");
   produces<CandToVertex>("vtxass");
   // Index of each surviving candidate in the INPUT Run3ScoutingParticle
@@ -154,7 +153,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   std::vector<int> mapping;
   mapping.reserve(particles.size());
   std::vector<int> vtx_ass;
-  std::vector<int> qual;
   std::vector<int> origIdxVector;
   std::vector<int> pfToPVVector;
   std::vector<float> dzToPVVector;
@@ -441,7 +439,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     mapping.push_back(outIdx);
     outputReco->push_back(pfCand);
     output->push_back(cand);
-    qual.push_back(cand.hasTrackDetails() ? cand.pseudoTrack().qualityMask() : (1 << reco::TrackBase::loose));
     vtx_ass.push_back(cand.pvAssociationQuality());
     origIdxVector.push_back(static_cast<int>(ic));
   }
@@ -456,12 +453,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
 
   pf2pcFiller.fill();
   iEvent.put(std::move(pf2pc));
-
-  std::unique_ptr<edm::ValueMap<int>> quality_VM(new edm::ValueMap<int>());
-  edm::ValueMap<int>::Filler filler_quality(*quality_VM);
-  filler_quality.insert(pfHandle, qual.begin(), qual.end());
-  filler_quality.fill();
-  iEvent.put(std::move(quality_VM), "quality");
 
   std::unique_ptr<edm::ValueMap<int>> origIdx_VM(new edm::ValueMap<int>());
   edm::ValueMap<int>::Filler filler_origIdx(*origIdx_VM);

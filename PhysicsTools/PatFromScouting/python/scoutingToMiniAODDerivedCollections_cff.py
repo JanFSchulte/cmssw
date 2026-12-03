@@ -516,7 +516,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         jet_radius = cms.double(0.4),
         min_candidate_pt = cms.double(0.1),
         flip = cms.bool(False),
-        scouting = cms.bool(True),
         sort_cand_by_pt = cms.bool(False),
         fix_lt_sorting = cms.bool(True),
         max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
@@ -530,7 +529,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         candidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
         #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidates", "vtxass", pName),
-        quality = cms.InputTag("packedPFCandidates", "quality", pName),
         # compute the features from the pat::PackedCandidates of the jet constituents, i.e. from the same
         # objects (and with the same packed precision and pseudo-tracks) the DeepNtuplizer training inputs
         # are computed from; customizeForScoutingPuppiCandidateWeightEmbedding retargets this to the
@@ -820,7 +818,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         jet_radius = cms.double(0.4),
         min_candidate_pt = cms.double(0.1),
         flip = cms.bool(False),
-        scouting = cms.bool(True),
         sort_cand_by_pt = cms.bool(False),
         fix_lt_sorting = cms.bool(True),
         max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
@@ -834,7 +831,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         candidates = cms.InputTag("packedPFCandidatesCHS", "recoCands", pName),
         #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidatesCHS", "vtxass", pName),
-        quality = cms.InputTag("packedPFCandidatesCHS", "quality", pName),
         # see scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos
         packed_candidates_association = cms.InputTag("packedPFCandidatesCHS", "", pName),
         fallback_puppi_weight = cms.bool(True),
