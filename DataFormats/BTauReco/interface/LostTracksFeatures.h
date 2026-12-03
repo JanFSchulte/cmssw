@@ -30,6 +30,7 @@ namespace btagbtvdeep {
     float px;
     float py;
     float pz;
+    float dz;
   };
 
 }  // namespace btagbtvdeep

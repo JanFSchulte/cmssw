@@ -24,6 +24,8 @@ namespace btagbtvdeep {
 
     float costhetasvpv;
     float enratio;
+    float puppiw;
+    float charge_sum;
 
     float etarel;
     float phirel;

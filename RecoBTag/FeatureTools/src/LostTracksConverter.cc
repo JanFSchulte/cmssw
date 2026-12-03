@@ -25,6 +25,7 @@ namespace btagbtvdeep {
     lt_features.px = c_pf->px();
     lt_features.py = c_pf->py();
     lt_features.pz = c_pf->pz();
+    lt_features.dz = c_pf->dz();
 
     // if PackedCandidate does not have TrackDetails this gives an Exception
     // because unpackCovariance might be called for pseudoTrack/bestTrack
@@ -59,6 +60,8 @@ namespace btagbtvdeep {
 
     const auto& pseudo_track = (c_pf->bestTrack()) ? *c_pf->bestTrack() : reco::Track();
     lt_features.quality = quality_from_pfcand(*c_pf);
+    // as pat::PackedCandidate::dz(): with respect to the associated vertex
+    lt_features.dz = (c_pf->bestTrack() && pv.isNonnull()) ? pseudo_track.dz(pv->position()) : 0.f;
 
     if (!scouting) {
       lt_features.chi2 = catch_infs_and_bound(std::floor(pseudo_track.normalizedChi2()), 300, -1, 300);

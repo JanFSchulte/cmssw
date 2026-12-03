@@ -6,6 +6,7 @@
 #include "DataFormats/VertexReco/interface/Vertex.h"
 
 #include "RecoBTag/FeatureTools/interface/SecondaryVertexConverter.h"
+#include "DataFormats/PatCandidates/interface/PackedCandidate.h"
 
 namespace btagbtvdeep {
 
@@ -38,6 +39,19 @@ namespace btagbtvdeep {
     sv_features.d3dsig = catch_infs_and_bound(d3d_meas.value() / d3d_meas.error(), 0, -1, 800);
     sv_features.costhetasvpv = (flip ? -1.f : 1.f) * vertexDdotP(sv, pv);
     sv_features.enratio = sv.energy() / jet.energy();
+
+    // mean PUPPI weight and charge sum of the daughters (daughters that are not pat::PackedCandidates,
+    // which carry no PUPPI weight, count with weight 1)
+    float puppiw_sum = 0.f;
+    float charge_sum = 0.f;
+    for (unsigned int i = 0; i < sv.numberOfDaughters(); ++i) {
+      const auto* daughter = sv.daughter(i);
+      const auto* packed = dynamic_cast<const pat::PackedCandidate*>(daughter);
+      puppiw_sum += packed ? packed->puppiWeight() : 1.f;
+      charge_sum += daughter->charge();
+    }
+    sv_features.puppiw = sv.numberOfDaughters() > 0 ? puppiw_sum / sv.numberOfDaughters() : 0.f;
+    sv_features.charge_sum = charge_sum;
   }
 
 }  // namespace btagbtvdeep
