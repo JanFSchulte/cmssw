@@ -38,6 +38,253 @@ SCOUTING_PUPPI_AK8_L1_RHO_SCALE = SCOUTING_PUPPI_L1_RHO_SCALE
 SCOUTING_SORT_PRIMARY_VERTICES = True
 
 
+# ---------------------------------------------------------------------------
+# Building blocks of the jet collections
+# ---------------------------------------------------------------------------
+
+def _runOnMC(process):
+    """The gen matching of the jets needs gen products (prunedGenParticles, slimmedGenJets, the
+    patJetPartonsNano hadrons/partons) that do not exist in data."""
+    return hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
+
+
+def _scaledRho(scale):
+    """rho scaled for the L1FastJet correction of CHS/PUPPI jets, see SCOUTING_CHS_L1_RHO_SCALE."""
+    return cms.EDProducer("ScoutingRhoProducer",
+        src = cms.InputTag("fixedGridRhoFastjetAll"),
+        scale = cms.double(scale),
+    )
+
+
+def _discriminators(tagger, flavours):
+    return ["%s:%s" % (tagger, flav) for flav in flavours]
+
+
+def _addJetCorrectionsAndCharge(process, prefix, jets, payload, pName, rho=None):
+    """<prefix>CorrFactors (JEC from the HLT payload, optionally with a scaled rho) and the jet charge,
+    <prefix>TracksAssociatorAtVertex and <prefix>Charge, of the reco jets <jets>."""
+    from PhysicsTools.PatAlgos.recoLayer0.jetCorrFactors_cfi import patJetCorrFactors
+    from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
+    from PhysicsTools.PatAlgos.recoLayer0.jetTracksCharge_cff import patJetCharge
+    corrFactors = patJetCorrFactors.clone(
+        src = jets,
+        levels = cms.vstring("L1FastJet", "L2Relative", "L3Absolute", "L2L3Residual"),
+        payload = cms.string(payload),
+        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
+    )
+    if rho:
+        corrFactors.rho = cms.InputTag(rho)
+    setattr(process, prefix + "CorrFactors", corrFactors)
+    setattr(process, prefix + "TracksAssociatorAtVertex", ak4JetTracksAssociatorAtVertex.clone(
+        jets = cms.InputTag(jets),
+        coneSize = cms.double(0.4),  # for all jet sizes, as in PAT (jetTools); only used for the jet charge
+        tracks = cms.InputTag("scoutingTracks"),
+        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
+    ))
+    setattr(process, prefix + "Charge", patJetCharge.clone(
+        src = cms.InputTag(prefix + "TracksAssociatorAtVertex"),
+    ))
+
+
+def _addScoutingUParTTagInfos(process, label, jets, packedCandidates, pName):
+    """UParT tag infos of the reco jets <jets>, clustered from <packedCandidates>:recoCands."""
+    setattr(process, label, cms.EDProducer('UnifiedParticleTransformerAK4TagInfoProducer',
+        jet_radius = cms.double(0.4),
+        min_candidate_pt = cms.double(0.1),
+        flip = cms.bool(False),
+        sort_cand_by_pt = cms.bool(False),
+        fix_lt_sorting = cms.bool(True),
+        max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
+        vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
+        losttracks = cms.InputTag("lostTracks", "", pName),
+        puppi_value_map = cms.InputTag(''),
+        secondary_vertices = cms.InputTag('slimmedSecondaryVertices', "", pName),
+        jets = cms.InputTag(jets),
+        unsubjet_map = cms.InputTag(''),
+        candidates = cms.InputTag(packedCandidates, "recoCands", pName),
+        vertex_associator = cms.InputTag(packedCandidates, "vtxass", pName),
+        # compute the features from the pat::PackedCandidates of the jet constituents, i.e. from the same
+        # objects (and with the same packed precision and pseudo-tracks) the DeepNtuplizer training inputs
+        # are computed from; customizeForScoutingPuppiCandidateWeightEmbedding retargets this to the
+        # PUPPI-weighted clone
+        packed_candidates_association = cms.InputTag(packedCandidates, "", pName),
+        fallback_puppi_weight = cms.bool(True),
+        fallback_vertex_association = cms.bool(True),
+        is_weighted_jet = cms.bool(False),
+        min_jet_pt = cms.double(0),
+        max_jet_eta = cms.double(2.5),
+        mightGet = cms.optional.untracked.vstring
+    ))
+
+
+def _addScoutingUParTTagger(process, label, tagInfos, modelFile, tritonModel, flavours):
+    """Scouting UParT tagger <label> (ONNX model RecoBTag/CombinedScouting/data/<modelFile>, or the Triton
+    model <tritonModel> with the unifiedparticleTransformerAK4SonicTriton process modifier)."""
+    setattr(process, label, cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
+        src = cms.InputTag(tagInfos),
+        input_names = cms.vstring('input_1', 'input_2', 'input_3', 'input_4'),
+        model_path = cms.FileInPath('RecoBTag/CombinedScouting/data/' + modelFile),
+        output_names = cms.vstring('ID_pred'),
+        flav_names = cms.vstring(*flavours),
+        mightGet = cms.optional.untracked.vstring
+    ))
+    onnx = getattr(process, label)
+    unifiedparticleTransformerAK4SonicTriton.toReplaceWith(onnx,
+        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
+            Client = cms.PSet(
+                mode = cms.string("Async"),
+                timeout = cms.untracked.uint32(500),
+                modelName = cms.string(tritonModel),
+                modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/%s/config.pbtxt" % tritonModel),
+                modelVersion = cms.string(""),
+                verbose = cms.untracked.bool(False),
+                allowedTries = cms.untracked.uint32(0),
+                useSharedMemory = cms.untracked.bool(True),
+                compression = cms.untracked.string(""),
+            ),
+            src = onnx.src,
+            input_names = onnx.input_names,
+            flav_names = onnx.flav_names,
+        )
+    )
+
+
+def _addPatJets(process, prefix, label, jets, discriminators=(), partonMatch=True):
+    """PAT jets <label> of the reco jets <jets>, with the JEC and jet charge of _addJetCorrectionsAndCharge,
+    the given discriminators and, in MC, the gen matching of _addJetGenMatching (all labelled <prefix>...)."""
+    from PhysicsTools.PatAlgos.producersLayer1.jetProducer_cfi import _patJets
+    runOnMC = _runOnMC(process)
+    patJets = _patJets.clone(
+        jetSource = jets,
+        addJetCorrFactors = True,
+        jetCorrFactorsSource = [prefix + "CorrFactors"],
+        addBTagInfo = bool(discriminators),
+        addDiscriminators = bool(discriminators),
+        addAssociatedTracks = False,
+        addJetCharge = True,
+        jetChargeSource = prefix + "Charge",
+        addGenPartonMatch = runOnMC and partonMatch,
+        embedGenPartonMatch = runOnMC and partonMatch,
+        addGenJetMatch = runOnMC,
+        embedGenJetMatch = runOnMC,
+        genJetMatch = cms.InputTag(prefix + "GenJetMatch"),
+        getJetMCFlavour = runOnMC,
+        useLegacyJetMCFlavour = False,
+        addJetFlavourInfo = runOnMC,
+        JetFlavourInfoSource = cms.InputTag(prefix + "FlavourAssociation"),
+    )
+    if discriminators:
+        patJets.discriminatorSources = list(discriminators)
+    if partonMatch:
+        patJets.genPartonMatch = cms.InputTag(prefix + "GenPartonMatch")
+    setattr(process, label, patJets)
+
+
+def _addSlimmedJets(process, label, patJets, packedCandidates, pName):
+    """Slimmed jets <label>; the jet daughters are rekeyed with the association of the candidate producer
+    whose recoCands the jets are clustered from (<packedCandidates>)."""
+    setattr(process, label, cms.EDProducer("PATJetSlimmer",
+        src = cms.InputTag(patJets),
+        packedPFCandidates = cms.InputTag(packedCandidates, "", pName),
+        dropJetVars = cms.string("1"),
+        dropDaughters = cms.string("0"),
+        rekeyDaughters = cms.string("1"),
+        dropTrackRefs = cms.string("1"),
+        dropSpecific = cms.string("0"),
+        dropTagInfos = cms.string("1"),
+        modifyJets = cms.bool(True),
+        mixedDaughters = cms.bool(False),
+        modifierConfig = cms.PSet(modifications = cms.VPSet()),
+    ))
+
+
+def _addJetGenMatching(process, prefix, jets, patJets, genJets, rParam=None, weights=None, partonMatch=True):
+    """Gen matching of the reco jets <jets>: <prefix>GenJetMatch, the hadron/parton flavour
+    (<prefix>FlavourAssociation, with the candidate weights <weights> for weighted jets) and, with
+    partonMatch, <prefix>GenPartonMatch (embedded by the PAT jets) and <prefix>GenParticleMatch (for the
+    genPartIdx of the NanoAOD jet tables)."""
+    from PhysicsTools.PatAlgos.mcMatchLayer0.jetMatch_cfi import patJetGenJetMatch, patJetPartonMatch
+    from PhysicsTools.PatAlgos.mcMatchLayer0.jetFlavourId_cff import patJetFlavourAssociation
+    from PhysicsTools.NanoAOD.jetMC_cff import patJetPartonsNano
+    setattr(process, prefix + "GenJetMatch", patJetGenJetMatch.clone(
+        src = cms.InputTag(jets),
+        matched = cms.InputTag(genJets),
+        resolveByMatchQuality = cms.bool(True),
+    ))
+    if partonMatch:
+        setattr(process, prefix + "GenPartonMatch", patJetPartonMatch.clone(
+            src = cms.InputTag(jets),
+            matched = cms.InputTag("prunedGenParticles"),
+        ))
+        # Matched against finalGenParticles, the source of the GenPart table, so the recorded index is a
+        # GenPart row. Keyed to the PAT jets, since CandMCMatchTableProducer looks the match up with the jets
+        # of the table (unlike the genParton embedding above, done by PATJetProducer while iterating the
+        # reco jets). Empty mcPdgId/mcStatus and a huge maxDPtRel: any gen particle within deltaR 0.4.
+        setattr(process, prefix + "GenParticleMatch", patJetPartonMatch.clone(
+            src = cms.InputTag(patJets),
+            matched = cms.InputTag("finalGenParticles"),
+            mcPdgId = cms.vint32(),
+            mcStatus = cms.vint32(),
+            maxDPtRel = cms.double(1e9),
+        ))
+    if not hasattr(process, "patJetPartonsNano"):
+        process.patJetPartonsNano = patJetPartonsNano
+    flavourAssociation = patJetFlavourAssociation.clone(
+        jets = cms.InputTag(jets),
+        bHadrons = cms.InputTag("patJetPartonsNano", "bHadrons"),
+        cHadrons = cms.InputTag("patJetPartonsNano", "cHadrons"),
+        partons = cms.InputTag("patJetPartonsNano", "physicsPartons"),
+        leptons = cms.InputTag("patJetPartonsNano", "leptons"),
+    )
+    if rParam is not None:
+        flavourAssociation.rParam = cms.double(rParam)
+    if weights:
+        flavourAssociation.weights = cms.InputTag(weights)
+    setattr(process, prefix + "FlavourAssociation", flavourAssociation)
+
+
+def _uparTScoreVariables(tagger, flavours, suffix=""):
+    """NanoAOD variables scoutUParT_<flavour>[_<suffix>] with the scores of a scouting UParT tagger (-1 for
+    jets below 15 GeV or outside |eta|<2.5)."""
+    from PhysicsTools.NanoAOD.common_cff import Var
+    return {"scoutUParT_" + flav + ("_" + suffix if suffix else ""):
+            Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('%s:%s'):-1" % (tagger, flav), float,
+                doc="scouting uParT tagger %s raw score%s" % (flav[len("prob"):], " " + suffix if suffix else ""),
+                precision=10)
+            for flav in flavours}
+
+
+def _addJetTables(process, prefix, patJets, name, doc, jetVariables, mcTable, genParticleMatch=None, extraVariables={}):
+    """NanoAOD tables <prefix>Table and <prefix>MCTable of the PAT jets <patJets> and, with genParticleMatch,
+    <prefix>GenPartIdxTable, the index of the matched GenPart."""
+    from PhysicsTools.NanoAOD.common_cff import Var
+    from PhysicsTools.NanoAOD.simplePATJetFlatTableProducer_cfi import simplePATJetFlatTableProducer
+    table = simplePATJetFlatTableProducer.clone(
+        src = cms.InputTag(patJets),
+        name = cms.string(name),
+        doc = cms.string(doc),
+        cut = cms.string(""),
+        variables = cms.PSet(
+            jetVariables,
+            rawFactor = Var("1.-jecFactor('Uncorrected')", float, doc="1 - Factor to get back to raw pT", precision=10),
+            charge = Var("jetCharge()", float, doc="charge", precision=10),
+            **extraVariables
+        ),
+    )
+    setattr(process, prefix + "Table", table)
+    setattr(process, prefix + "MCTable", mcTable.clone(src = table.src, name = table.name, cut = table.cut))
+    if genParticleMatch:
+        # an extension table of its own (CandMCMatchTableProducer builds its own FlatTable, merged by name)
+        setattr(process, prefix + "GenPartIdxTable", cms.EDProducer("CandMCMatchTableProducer",
+            src = table.src,
+            mcMap = cms.InputTag(genParticleMatch),
+            objName = table.name,
+            objType = cms.string("Other"),
+            branchName = cms.string("genPart"),
+            docString = cms.string("MC matching of AK4 jet axis to nearest parton (via patJetPartonMatch) into GenPart"),
+        ))
+
+
 def customiseForScoutingSecondaryVertices(process, pName):
 
     process.TransientTrackBuilderESProducer = cms.ESProducer( "TransientTrackBuilderESProducer",
@@ -207,44 +454,16 @@ def customizeForScoutingV0s(process, pName):
 
 
 def customizeForScoutingAK8ReclusteredJets(process, pName):
-
-    # See the matching comment in customizeForScoutingAK4ReclusteredJets on
-    # why this needs to gate the MC-only genJetMatch/getJetMCFlavour/
-    # addJetFlavourInfo flags below.
-    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
-
+    """AK8 jets from all scouting candidates, with the HLT ParticleNet AK8 tagger."""
     from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
 
+    jets = "recoScoutingFatPFJetRecluster"
     process.recoScoutingFatPFJetRecluster = ak4PFJets.clone(
         src = ("packedPFCandidates", "recoCands", pName),
         rParam   = 0.8,
         jetPtMin = 170.0,
     )
-
-    from PhysicsTools.PatAlgos.recoLayer0.jetCorrFactors_cfi import patJetCorrFactors
-    process.scoutingFatPFJetReclusterCorrFactors = patJetCorrFactors.clone(
-        src = "recoScoutingFatPFJetRecluster",
-        levels = cms.vstring(
-            "L1FastJet",
-            "L2Relative",
-            "L3Absolute",
-            "L2L3Residual"),
-        payload = cms.string("AK8PFHLT"),
-        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-
-    from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
-    process.scoutingFatPFJetReclusterTracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
-        jets = cms.InputTag("recoScoutingFatPFJetRecluster"),
-        coneSize = cms.double(0.4),  # as for all jet sizes in PAT (jetTools), used for the jet charge
-        tracks = cms.InputTag("scoutingTracks"),
-        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-
-    from PhysicsTools.PatAlgos.recoLayer0.jetTracksCharge_cff import patJetCharge
-    process.scoutingFatPFJetReclusterCharge = patJetCharge.clone(
-        src = cms.InputTag("scoutingFatPFJetReclusterTracksAssociatorAtVertex"),
-    )
+    _addJetCorrectionsAndCharge(process, "scoutingFatPFJetRecluster", jets, "AK8PFHLT", pName)
 
     process.scoutingFatPFJetReclusterPrimaryVertexAssociation = cms.EDProducer("PFCandidatePrimaryVertexSorter",
         assignment = cms.PSet(
@@ -268,7 +487,7 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
             useTiming = cms.bool(False),
             useVertexFit = cms.bool(True)
         ),
-        jets = cms.InputTag("recoScoutingFatPFJetRecluster"),
+        jets = cms.InputTag(jets),
         particles = cms.InputTag("packedPFCandidates", "recoCands", pName),
         produceAssociationToOriginalVertices = cms.bool(True),
         produceNoPileUpCollection = cms.bool(False),
@@ -292,7 +511,7 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
         flip_ip_sign = cms.bool(False),
         include_neutrals = cms.bool(True),
         jet_radius = cms.double(0.8),
-        jets = cms.InputTag("recoScoutingFatPFJetRecluster"),
+        jets = cms.InputTag(jets),
         lostInnerHits_value_map = cms.InputTag(""),
         max_jet_eta = cms.double(2.5),
         min_jet_pt = cms.double(200.0),
@@ -317,9 +536,10 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
         vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName)
     )
 
+    pnetFlavours = ('probHtt', 'probHtm', 'probHte', 'probHbb', 'probHcc', 'probHqq', 'probHgg', 'probQCD2hf', 'probQCD1hf', 'probQCD0hf')
     process.scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8 = cms.EDProducer("BoostedJetONNXJetTagsProducer",
         debugMode = cms.untracked.bool(False),
-        flav_names = cms.vstring('probHtt', 'probHtm', 'probHte', 'probHbb', 'probHcc', 'probHqq', 'probHgg', 'probQCD2hf', 'probQCD1hf', 'probQCD0hf'),
+        flav_names = cms.vstring(*pnetFlavours),
         jets = cms.InputTag(""),
         model_path = cms.FileInPath('RecoBTag/Combined/data/HLT/ParticleNetAK8/V01/particle-net.onnx'),
         preprocessParams = cms.PSet(
@@ -330,76 +550,12 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
         src = cms.InputTag("scoutingFatPFJetReclusterHLTParticleNetJetTagsInfosAK8")
     )
 
-    # convert to PAT
-    from PhysicsTools.PatAlgos.producersLayer1.jetProducer_cfi import _patJets
-    process.patScoutingFatPFJetRecluster = _patJets.clone(
-        jetSource = "recoScoutingFatPFJetRecluster",
-        addJetCorrFactors = True,
-        jetCorrFactorsSource = [
-            "scoutingFatPFJetReclusterCorrFactors",
-            ],
-        addBTagInfo = True,
-        addDiscriminators = True,
-        discriminatorSources = [
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHtt",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHtm",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHte",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHbb",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHcc",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHqq",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probHgg",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probQCD2hf",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probQCD1hf",
-            "scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8:probQCD0hf",
-            ],
-        addAssociatedTracks = False,
-        addJetCharge = True,
-        jetChargeSource = "scoutingFatPFJetReclusterCharge",
-        addGenPartonMatch = False,
-        embedGenPartonMatch = False,
-        addGenJetMatch = runOnMC,
-        embedGenJetMatch = runOnMC,
-        genJetMatch = cms.InputTag("scoutingFatPFJetReclusterGenJetMatch"),
-        getJetMCFlavour = runOnMC,
-        useLegacyJetMCFlavour = False,
-        addJetFlavourInfo = runOnMC,
-        JetFlavourInfoSource = cms.InputTag("scoutingFatPFJetReclusterFlavourAssociation"),
-    )
-
-    process.slimmedJetsAK8 = cms.EDProducer("PATJetSlimmer",
-       src = cms.InputTag("patScoutingFatPFJetRecluster"),
-       packedPFCandidates = cms.InputTag("packedPFCandidates", "", pName),
-       dropJetVars = cms.string("1"),
-       dropDaughters = cms.string("0"),
-       rekeyDaughters = cms.string("1"),
-       dropTrackRefs = cms.string("1"),
-       dropSpecific = cms.string("0"),
-       dropTagInfos = cms.string("1"),
-       modifyJets = cms.bool(True),
-       mixedDaughters = cms.bool(False),
-       modifierConfig = cms.PSet( modifications = cms.VPSet() )
-    )
-
-
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetMatch_cfi import patJetGenJetMatch
-    process.scoutingFatPFJetReclusterGenJetMatch = patJetGenJetMatch.clone(
-        src = cms.InputTag("recoScoutingFatPFJetRecluster"),
-        matched = cms.InputTag("slimmedGenJetsAK8"),
-        resolveByMatchQuality = cms.bool(True)
-    )
-
-    from PhysicsTools.NanoAOD.jetMC_cff import patJetPartonsNano
-
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetFlavourId_cff import patJetFlavourAssociation
-    process.scoutingFatPFJetReclusterFlavourAssociation = patJetFlavourAssociation.clone(
-        jets = cms.InputTag("recoScoutingFatPFJetRecluster"),
-        rParam = cms.double(0.8),
-        bHadrons = cms.InputTag("patJetPartonsNano","bHadrons"),
-        cHadrons = cms.InputTag("patJetPartonsNano","cHadrons"),
-        partons = cms.InputTag("patJetPartonsNano","physicsPartons"),
-        leptons = cms.InputTag("patJetPartonsNano","leptons"),
-    )
-
+    _addPatJets(process, "scoutingFatPFJetRecluster", "patScoutingFatPFJetRecluster", jets,
+                discriminators=_discriminators("scoutingFatPFJetReclusterHLTParticleNetONNXJetTagsAK8", pnetFlavours),
+                partonMatch=False)
+    _addSlimmedJets(process, "slimmedJetsAK8", "patScoutingFatPFJetRecluster", "packedPFCandidates", pName)
+    _addJetGenMatching(process, "scoutingFatPFJetRecluster", jets, "patScoutingFatPFJetRecluster",
+                       genJets="slimmedGenJetsAK8", rParam=0.8, partonMatch=False)
 
     process.scoutingFatPFJetRecluster2Task = cms.Task(
             process.recoScoutingFatPFJetRecluster, # jet clustering
@@ -422,267 +578,36 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
 
 
 def customizeForScoutingAK4ReclusteredJets(process, pName):
-
-    # Gen-matching (genPartonMatch/genJetMatch/getJetMCFlavour/
-    # addJetFlavourInfo below) needs prunedGenParticles/finalGenParticles and
-    # patJetPartonsNano's bHadrons/cHadrons/partons, none of which exist on
-    # data. These flags used to be hardcoded True unconditionally, which made
-    # patScoutingPFJetRecluster/patScoutingPFJetReclusterCHS request those
-    # products on data too -> ProductNotFound ("Looking for module label:
-    # patJetPartonsNano") thrown from NANOAODoutput_step for every event,
-    # caught by TryToContinue but leaving 0 events written (empty Events
-    # tree). Gate on the same runOnMC check used for the MC-only tables
-    # further down in customiseScoutingNanoDerived.
-    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
-
+    """AK4 jets from all scouting candidates (slimmedJets), with the scouting UParT taggers (model_v3 and
+    the TT4Q model), and the same jets with charged-hadron subtraction (slimmedJetsCHS), with the scouting
+    UParT tau tagger."""
     from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
 
     # jetPtMin 5 instead of 20: jets whose pt PUPPI (or JEC) moves across 20 GeV are real jets and must not
     # be lost at clustering level (studied with ScoutingPuppiCalibration's scan_mitigation_point.py,
     # --clustering-ptmin); the plain and CHS jets use the same floor.
+    jets = "recoScoutingPFJetRecluster"
     process.recoScoutingPFJetRecluster = ak4PFJets.clone(
         src = ("packedPFCandidates", "recoCands", pName),
         jetPtMin = 5,
     )
+    _addJetCorrectionsAndCharge(process, "scoutingPFJetRecluster", jets, "AK4PFHLT", pName)
 
-    from PhysicsTools.PatAlgos.recoLayer0.jetCorrFactors_cfi import patJetCorrFactors
-    process.scoutingPFJetReclusterCorrFactors = patJetCorrFactors.clone(
-        src = "recoScoutingPFJetRecluster",
-        levels = cms.vstring(
-            "L1FastJet",
-            "L2Relative",
-            "L3Absolute",
-            "L2L3Residual"),
-        payload = cms.string("AK4PFHLT"),
-        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
+    _addScoutingUParTTagInfos(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos", jets,
+                              "packedPFCandidates", pName)
+    uparTFlavours = ('probb', 'probbb', 'probleptonicB', 'probc', 'probuds', 'probg')
+    _addScoutingUParTTagger(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags",
+                            "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos",
+                            "model_v3.onnx", "unifiedparticletransformer_AK4_scouting_v3", uparTFlavours)
+    _addScoutingUParTTagger(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q",
+                            "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos",
+                            "model_upartv2.onnx", "unifiedparticletransformer_AK4_scouting_tt4q", uparTFlavours)
 
-    from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
-    process.scoutingPFJetReclusterTracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
-        jets = cms.InputTag("recoScoutingPFJetRecluster"),
-        coneSize = cms.double(0.4),
-        tracks = cms.InputTag("scoutingTracks"),
-        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-
-    from PhysicsTools.PatAlgos.recoLayer0.jetTracksCharge_cff import patJetCharge
-    process.scoutingPFJetReclusterCharge = patJetCharge.clone(
-        src = cms.InputTag("scoutingPFJetReclusterTracksAssociatorAtVertex"),
-    )
-
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos = cms.EDProducer('UnifiedParticleTransformerAK4TagInfoProducer',
-        jet_radius = cms.double(0.4),
-        min_candidate_pt = cms.double(0.1),
-        flip = cms.bool(False),
-        sort_cand_by_pt = cms.bool(False),
-        fix_lt_sorting = cms.bool(True),
-        max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
-        vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        losttracks = cms.InputTag("lostTracks", "", pName),
-        puppi_value_map = cms.InputTag(''),
-        secondary_vertices = cms.InputTag('slimmedSecondaryVertices', "", pName),
-        jets = cms.InputTag('recoScoutingPFJetRecluster'),
-        unsubjet_map = cms.InputTag(''),
-        candidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
-        vertex_associator = cms.InputTag("packedPFCandidates", "vtxass", pName),
-        # compute the features from the pat::PackedCandidates of the jet constituents, i.e. from the same
-        # objects (and with the same packed precision and pseudo-tracks) the DeepNtuplizer training inputs
-        # are computed from; customizeForScoutingPuppiCandidateWeightEmbedding retargets this to the
-        # PUPPI-weighted clone
-        packed_candidates_association = cms.InputTag("packedPFCandidates", "", pName),
-        fallback_puppi_weight = cms.bool(True),
-        fallback_vertex_association = cms.bool(True),
-        is_weighted_jet = cms.bool(False),
-        min_jet_pt = cms.double(0),
-        max_jet_eta = cms.double(2.5),
-        mightGet = cms.optional.untracked.vstring
-      )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
-        src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos'),
-        input_names = cms.vstring(
-          'input_1',
-          'input_2',
-          'input_3',
-          'input_4',
-        ),
-        model_path = cms.FileInPath('RecoBTag/CombinedScouting/data/model_v3.onnx'),
-        output_names = cms.vstring('ID_pred'),
-        flav_names = cms.vstring(
-        'probb',
-        'probbb',
-        'probleptonicB',
-        'probc',
-        'probuds',
-        'probg',
-        ),
-        mightGet = cms.optional.untracked.vstring
-    )
-    unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
-        process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
-            Client = cms.PSet(
-                mode = cms.string("Async"),
-                timeout = cms.untracked.uint32(500),
-                modelName = cms.string("unifiedparticletransformer_AK4_scouting_v3"),
-                modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_v3/config.pbtxt"),
-                modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(False),
-                allowedTries = cms.untracked.uint32(0),
-                useSharedMemory = cms.untracked.bool(True),
-                compression = cms.untracked.string(""),
-            ),
-            src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.src,
-            input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.input_names,
-            flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags.flav_names,
-        )
-    )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
-        src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos'),
-        input_names = cms.vstring(
-          'input_1',
-          'input_2',
-          'input_3',
-          'input_4',
-        ),
-        model_path = cms.FileInPath('RecoBTag/CombinedScouting/data/model_upartv2.onnx'),
-        output_names = cms.vstring('ID_pred'),
-        flav_names = cms.vstring(
-        'probb',
-        'probbb',
-        'probleptonicB',
-        'probc',
-        'probuds',
-        'probg',
-        ),
-        mightGet = cms.optional.untracked.vstring
-    )
-    unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
-        process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
-            Client = cms.PSet(
-                mode = cms.string("Async"),
-                timeout = cms.untracked.uint32(500),
-                modelName = cms.string("unifiedparticletransformer_AK4_scouting_tt4q"),
-                modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_tt4q/config.pbtxt"),
-                modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(False),
-                allowedTries = cms.untracked.uint32(0),
-                useSharedMemory = cms.untracked.bool(True),
-                compression = cms.untracked.string(""),
-            ),
-            src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.src,
-            input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.input_names,
-            flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q.flav_names,
-        )
-    )
-
-
-    # convert to PAT
-    from PhysicsTools.PatAlgos.producersLayer1.jetProducer_cfi import _patJets
-    process.patScoutingPFJetRecluster = _patJets.clone(
-        jetSource = "recoScoutingPFJetRecluster",
-        addJetCorrFactors = True,
-        jetCorrFactorsSource = [
-            "scoutingPFJetReclusterCorrFactors",
-            ],
-        addBTagInfo = True,
-        addDiscriminators = True,
-        discriminatorSources = [
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probb',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probbb',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probleptonicB',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probc',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probuds',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probg',            
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probb',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probbb',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probleptonicB',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probc',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probuds',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probg',            
-        
-            ],
-        addAssociatedTracks = False,
-        addJetCharge = True,
-        jetChargeSource = "scoutingPFJetReclusterCharge",
-        addGenPartonMatch = runOnMC,
-        embedGenPartonMatch = runOnMC,
-        genPartonMatch = cms.InputTag("scoutingPFJetReclusterGenPartonMatch"),
-        addGenJetMatch = runOnMC,
-        embedGenJetMatch = runOnMC,
-        genJetMatch = cms.InputTag("scoutingPFJetReclusterGenJetMatch"),
-        getJetMCFlavour = runOnMC,
-        useLegacyJetMCFlavour = False,
-        addJetFlavourInfo = runOnMC,
-        JetFlavourInfoSource = cms.InputTag("scoutingPFJetReclusterFlavourAssociation"),
-    )
-
-    process.slimmedJets = cms.EDProducer("PATJetSlimmer",
-       src = cms.InputTag("patScoutingPFJetRecluster"),
-       packedPFCandidates = cms.InputTag("packedPFCandidates", "", pName),
-       dropJetVars = cms.string("1"),
-       dropDaughters = cms.string("0"),
-       rekeyDaughters = cms.string("1"),
-       dropTrackRefs = cms.string("1"),
-       dropSpecific = cms.string("0"),
-       dropTagInfos = cms.string("1"),
-       modifyJets = cms.bool(True),
-       mixedDaughters = cms.bool(False),
-       modifierConfig = cms.PSet( modifications = cms.VPSet() )
-    )
-
-
-
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetMatch_cfi import patJetGenJetMatch, patJetPartonMatch
-    process.scoutingPFJetReclusterGenJetMatch = patJetGenJetMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetRecluster"),
-        matched = cms.InputTag("slimmedGenJets"),
-        resolveByMatchQuality = cms.bool(True)
-    )
-
-    process.scoutingPFJetReclusterGenPartonMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetRecluster"),
-        matched = cms.InputTag("prunedGenParticles"),
-    )
-
-    # genPartIdx (separate from the genParton() embedding above, which stays
-    # targeted at prunedGenParticles): matches against finalGenParticles, the
-    # exact source of the GenPart table, so the index this producer records
-    # is a genuine GenPart row index. src must be patScoutingPFJetRecluster
-    # (not recoScoutingPFJetRecluster): CandMCMatchTableProducer below reads
-    # this match keyed by the *same* product it's looking up (the final PAT
-    # jets used by the ScoutingPFJetRecluster2 table); an Association/ValueMap
-    # keyed to the pre-PAT reco jets would not resolve against edm::Ptrs into
-    # a different product ("ValueMap: no associated value" at run time). This
-    # is unlike scoutingPFJetReclusterGenPartonMatch above, which is consumed
-    # by _patJets/PATJetProducer itself while it still iterates the original
-    # recoScoutingPFJetRecluster collection, so that one is fine as-is.
-    # mcPdgId/mcStatus/maxDPtRel loosened to match nothing but deltaR<0.4
-    # (same requirement used to derive genJetIdx via GenJetMatcher, which has
-    # no pdgId/status/dPt restriction at all): empty mcPdgId/mcStatus lists
-    # mean MCMatchSelector accepts any pdgId/status, and maxDPtRel is set high
-    # enough to never reject a candidate (genparticles, unlike genjets, can
-    # have near-zero pt, so a merely "large" value isn't enough headroom).
-    process.scoutingPFJetReclusterGenParticleMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("patScoutingPFJetRecluster"),
-        matched = cms.InputTag("finalGenParticles"),
-        mcPdgId = cms.vint32(),
-        mcStatus = cms.vint32(),
-        maxDPtRel = cms.double(1e9),
-    )
-
-
-    from PhysicsTools.NanoAOD.jetMC_cff import patJetPartonsNano
-    process.patJetPartonsNano = patJetPartonsNano
-
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetFlavourId_cff import patJetFlavourAssociation
-    process.scoutingPFJetReclusterFlavourAssociation = patJetFlavourAssociation.clone(
-        jets = cms.InputTag("recoScoutingPFJetRecluster"),
-        bHadrons = cms.InputTag("patJetPartonsNano","bHadrons"),
-        cHadrons = cms.InputTag("patJetPartonsNano","cHadrons"),
-        partons = cms.InputTag("patJetPartonsNano","physicsPartons"),
-        leptons = cms.InputTag("patJetPartonsNano","leptons"),
-    )
+    _addPatJets(process, "scoutingPFJetRecluster", "patScoutingPFJetRecluster", jets,
+                discriminators=_discriminators("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags", uparTFlavours)
+                             + _discriminators("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q", uparTFlavours))
+    _addSlimmedJets(process, "slimmedJets", "patScoutingPFJetRecluster", "packedPFCandidates", pName)
+    _addJetGenMatching(process, "scoutingPFJetRecluster", jets, "patScoutingPFJetRecluster", genJets="slimmedGenJets")
 
     process.scoutingPFJetRecluster2Task = cms.Task(
             process.recoScoutingPFJetRecluster, # jet clustering
@@ -702,30 +627,13 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             )
 
     # ------------------------------------------------------------------
-    # Parallel AK4 collection with charged-hadron subtraction (CHS).
-    #
-    # These jets provide pileup-mitigated kinematics only. They deliberately
-    # do NOT run the UParT/ParticleNet taggers: those taggers are trained on
-    # the full (non-CHS) PF candidates, and the jet constituents are exactly
-    # the tagger inputs, so re-using them on CHS jets would create a
-    # train/inference mismatch. Tagging stays on the non-CHS jets above.
+    # AK4 jets with charged-hadron subtraction (CHS): the candidate producer
+    # drops the charged candidates associated to a vertex other than vertex 0,
+    # with the track-matched dz association (the online particle.vertex() is
+    # unreliable for charged candidates, see Run3ScoutingParticleToPacked
+    # CandidateProducer.cc). Scoped to these jets: MET, SVs, lost tracks and
+    # the plain jets are unaffected. The UParT tau tagger runs on these jets.
     # ------------------------------------------------------------------
-
-    # CHS candidate collection: clone the scouting PF->PackedCandidate producer
-    # with CHS enabled, which drops charged candidates assigned to a pileup
-    # vertex. Scoped to these jets only, so MET, SVs, lost tracks and the
-    # tagged jets are unaffected.
-    #
-    # useImprovedVertexAssociation/useTrackMatchedVertexAssociation are also
-    # enabled here (2026, following the PUPPI calibration studies): the CHS
-    # drop decision is keyed off vtxIdx in Run3ScoutingParticleToPacked
-    # CandidateProducer.cc, which without these flags falls back to the raw
-    # Run3ScoutingParticle::vertex() online proxy -- the exact quantity those
-    # studies found ~56-65% unreliable for charged candidates (see the long
-    # comment on useImprovedVertexAssociation in that producer). CHS without
-    # this fix was silently subtracting based on a mostly-wrong PV/PU call;
-    # this makes CHS use the same corrected, track-matched dz association the
-    # PUPPI-weighted collections above already use.
     if not hasattr(process, "packedPFCandidatesCHS"):
         process.packedPFCandidatesCHS = process.packedPFCandidates.clone(
             CHS = True,
@@ -734,184 +642,30 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         )
 
     # jetPtMin: see recoScoutingPFJetRecluster
+    jetsCHS = "recoScoutingPFJetReclusterCHS"
     process.recoScoutingPFJetReclusterCHS = ak4PFJets.clone(
         src = ("packedPFCandidatesCHS", "recoCands", pName),
         jetPtMin = 5,
     )
 
     # See SCOUTING_CHS_L1_RHO_SCALE at the top of this file.
-    process.fixedGridRhoFastjetAllScaledCHS = cms.EDProducer("ScoutingRhoProducer",
-        src = cms.InputTag("fixedGridRhoFastjetAll"),
-        scale = cms.double(SCOUTING_CHS_L1_RHO_SCALE),
-    )
+    process.fixedGridRhoFastjetAllScaledCHS = _scaledRho(SCOUTING_CHS_L1_RHO_SCALE)
+    _addJetCorrectionsAndCharge(process, "scoutingPFJetReclusterCHS", jetsCHS, "AK4PFHLT", pName,
+                                rho="fixedGridRhoFastjetAllScaledCHS")
 
-    process.scoutingPFJetReclusterCHSCorrFactors = patJetCorrFactors.clone(
-        src = "recoScoutingPFJetReclusterCHS",
-        levels = cms.vstring(
-            "L1FastJet",
-            "L2Relative",
-            "L3Absolute",
-            "L2L3Residual"),
-        payload = cms.string("AK4PFHLT"),
-        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        rho = cms.InputTag("fixedGridRhoFastjetAllScaledCHS"),
-    )
+    _addScoutingUParTTagInfos(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS", jetsCHS,
+                              "packedPFCandidatesCHS", pName)
+    tauFlavours = ('probb', 'probc', 'probuds', 'probg', 'probtaup', 'probtaum')
+    _addScoutingUParTTagger(process, "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS",
+                            "scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS",
+                            "model_tautagging.onnx", "unifiedparticletransformer_AK4_scouting_tautagging", tauFlavours)
 
-    process.scoutingPFJetReclusterCHSTracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
-        jets = cms.InputTag("recoScoutingPFJetReclusterCHS"),
-        coneSize = cms.double(0.4),
-        tracks = cms.InputTag("scoutingTracks"),
-        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-
-    process.scoutingPFJetReclusterCHSCharge = patJetCharge.clone(
-        src = cms.InputTag("scoutingPFJetReclusterCHSTracksAssociatorAtVertex"),
-    )
-
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS = cms.EDProducer('UnifiedParticleTransformerAK4TagInfoProducer',
-        jet_radius = cms.double(0.4),
-        min_candidate_pt = cms.double(0.1),
-        flip = cms.bool(False),
-        sort_cand_by_pt = cms.bool(False),
-        fix_lt_sorting = cms.bool(True),
-        max_lost_tracks = cms.uint32(8),  # lost-track input length of the scouting UParT models
-        vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        losttracks = cms.InputTag("lostTracks", "", pName),
-        puppi_value_map = cms.InputTag(''),
-        secondary_vertices = cms.InputTag('slimmedSecondaryVertices', "", pName),
-        jets = cms.InputTag('recoScoutingPFJetReclusterCHS'),
-        unsubjet_map = cms.InputTag(''),
-        candidates = cms.InputTag("packedPFCandidatesCHS", "recoCands", pName),
-        vertex_associator = cms.InputTag("packedPFCandidatesCHS", "vtxass", pName),
-        # see scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos
-        packed_candidates_association = cms.InputTag("packedPFCandidatesCHS", "", pName),
-        fallback_puppi_weight = cms.bool(True),
-        fallback_vertex_association = cms.bool(True),
-        is_weighted_jet = cms.bool(False),
-        min_jet_pt = cms.double(0),
-        max_jet_eta = cms.double(2.5),
-        mightGet = cms.optional.untracked.vstring
-      )
-    process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS = cms.EDProducer('UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer',
-        src = cms.InputTag('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfosCHS'),
-        input_names = cms.vstring(
-          'input_1',
-          'input_2',
-          'input_3',
-          'input_4',
-        ),
-        model_path = cms.FileInPath('RecoBTag/CombinedScouting/data/model_tautagging.onnx'),
-        output_names = cms.vstring('ID_pred'),
-        flav_names = cms.vstring(
-        'probb',
-        'probc',
-        'probuds',
-        'probg',
-        'probtaup',
-        'probtaum',
-        ),
-        mightGet = cms.optional.untracked.vstring
-    )
-    unifiedparticleTransformerAK4SonicTriton.toReplaceWith(
-        process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS,
-        cms.EDProducer('UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer',
-            Client = cms.PSet(
-                mode = cms.string("Async"),
-                timeout = cms.untracked.uint32(500),
-                modelName = cms.string("unifiedparticletransformer_AK4_scouting_tautagging"),
-                modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_tautagging/config.pbtxt"),
-                modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(False),
-                allowedTries = cms.untracked.uint32(0),
-                useSharedMemory = cms.untracked.bool(True),
-                compression = cms.untracked.string(""),
-            ),
-            src = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.src,
-            input_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.input_names,
-            flav_names = process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS.flav_names,
-        )
-    )
-
-    # convert to PAT (no b-tagging / discriminators on CHS jets)
-    process.patScoutingPFJetReclusterCHS = _patJets.clone(
-        jetSource = "recoScoutingPFJetReclusterCHS",
-        addJetCorrFactors = True,
-        jetCorrFactorsSource = [
-            "scoutingPFJetReclusterCHSCorrFactors",
-            ],
-        addBTagInfo = True,
-        addDiscriminators = True,
-        discriminatorSources = [
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probb',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probc',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probuds',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probg',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probtaup',
-            'scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probtaum',
-            ],
-        addAssociatedTracks = False,
-        addJetCharge = True,
-        jetChargeSource = "scoutingPFJetReclusterCHSCharge",
-        addGenPartonMatch = runOnMC,
-        embedGenPartonMatch = runOnMC,
-        genPartonMatch = cms.InputTag("scoutingPFJetReclusterCHSGenPartonMatch"),
-        addGenJetMatch = runOnMC,
-        embedGenJetMatch = runOnMC,
-        genJetMatch = cms.InputTag("scoutingPFJetReclusterCHSGenJetMatch"),
-        getJetMCFlavour = runOnMC,
-        useLegacyJetMCFlavour = False,
-        addJetFlavourInfo = runOnMC,
-        JetFlavourInfoSource = cms.InputTag("scoutingPFJetReclusterCHSFlavourAssociation"),
-    )
-    process.slimmedJetsCHS = cms.EDProducer("PATJetSlimmer",
-       src = cms.InputTag("patScoutingPFJetReclusterCHS"),
-       # The CHS jets are clustered from packedPFCandidatesCHS:recoCands, so
-       # their daughters are Ptrs into the CHS product. rekeyDaughters reads an
-       # Association<PackedCandidateCollection> to remap them; it must come from
-       # the CHS producer, not the non-CHS packedPFCandidates (whose association
-       # has no entry for the CHS product -> "ValueMap: no associated value").
-       packedPFCandidates = cms.InputTag("packedPFCandidatesCHS", "", pName),
-       dropJetVars = cms.string("1"),
-       dropDaughters = cms.string("0"),
-       rekeyDaughters = cms.string("1"),
-       dropTrackRefs = cms.string("1"),
-       dropSpecific = cms.string("0"),
-       dropTagInfos = cms.string("1"),
-       modifyJets = cms.bool(True),
-       mixedDaughters = cms.bool(False),
-       modifierConfig = cms.PSet( modifications = cms.VPSet() )
-    )
-
-    process.scoutingPFJetReclusterCHSGenJetMatch = patJetGenJetMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetReclusterCHS"),
-        matched = cms.InputTag("slimmedGenJets"),
-        resolveByMatchQuality = cms.bool(True)
-    )
-
-    process.scoutingPFJetReclusterCHSGenPartonMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetReclusterCHS"),
-        matched = cms.InputTag("prunedGenParticles"),
-    )
-
-    # genPartIdx (separate from the genParton() embedding above): matches
-    # against finalGenParticles, mirroring scoutingPFJetReclusterGenParticleMatch.
-    # src must be patScoutingPFJetReclusterCHS, not recoScoutingPFJetReclusterCHS
-    # -- see the comment on scoutingPFJetReclusterGenParticleMatch above.
-    process.scoutingPFJetReclusterCHSGenParticleMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("patScoutingPFJetReclusterCHS"),
-        matched = cms.InputTag("finalGenParticles"),
-        mcPdgId = cms.vint32(),
-        mcStatus = cms.vint32(),
-        maxDPtRel = cms.double(1e9),
-    )
-
-    process.scoutingPFJetReclusterCHSFlavourAssociation = patJetFlavourAssociation.clone(
-        jets = cms.InputTag("recoScoutingPFJetReclusterCHS"),
-        bHadrons = cms.InputTag("patJetPartonsNano","bHadrons"),
-        cHadrons = cms.InputTag("patJetPartonsNano","cHadrons"),
-        partons = cms.InputTag("patJetPartonsNano","physicsPartons"),
-        leptons = cms.InputTag("patJetPartonsNano","leptons"),
-    )
+    _addPatJets(process, "scoutingPFJetReclusterCHS", "patScoutingPFJetReclusterCHS", jetsCHS,
+                discriminators=_discriminators("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS", tauFlavours))
+    # the CHS jets' daughters point into packedPFCandidatesCHS, so the daughters are rekeyed with its association
+    _addSlimmedJets(process, "slimmedJetsCHS", "patScoutingPFJetReclusterCHS", "packedPFCandidatesCHS", pName)
+    _addJetGenMatching(process, "scoutingPFJetReclusterCHS", jetsCHS, "patScoutingPFJetReclusterCHS",
+                       genJets="slimmedGenJets")
 
     process.scoutingPFJetReclusterCHS2Task = cms.Task(
             process.packedPFCandidatesCHS, # CHS candidate collection
@@ -935,52 +689,24 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
 
 
 def customizeForScoutingAK4PuppiJets(process, pName):
-    """PUPPI-weighted AK4 scouting jets, using the locked-in production
-    PUPPI tune: eta-segmented central MedEtaSF (data-derived via
-    derive_eta_calibration.py) + PtMaxChargedUnassociated=4 (unassociated-charged
-    recovery, calibrated against offline PF candidates; was 35 before
-    2026-10-26) + the sv_or_margin PU-tier rescue (now
-    real C++ in PuppiProducer.cc/PuppiContainer.cc's usePUTierRescue
-    option; since 2026-10-29 also at 2.0<|eta|<2.5, where PuppiContainer
-    previously never computed alpha for PU-tier candidates); neutral pT
-    floor slope 0.015 per vertex (0.03 tried in v21 and reverted, see
-    below). Validated end-to-end at full CRAB statistics (v18,
-    ScoutingPuppiCalibration/Calibration's "finalEtaCalibratedPUTierRescue"
-    variant) as a small, consistent efficiency win across AK4/AK8/b-jet/
-    tau-jet/MET with no measurable fake-rate cost -- see the
-    scouting_puppi_recalibration memory for the full derivation. This
-    function is the graduated production version: no dependency on that
-    R&D package, self-contained like the plain/CHS blocks above.
+    """PUPPI-weighted AK4 scouting jets with the production PUPPI tune:
+    eta-segmented MedEtaSF (data-derived, derive_eta_calibration.py),
+    PtMaxChargedUnassociated=4, the PU-tier rescue (PuppiProducer's
+    usePUTierRescue, also at 2.0<|eta|<2.5) and a neutral pT floor slope of
+    0.015 per vertex. Validated at full statistics with ScoutingPuppiCalibration
+    (variant "finalEtaCalibratedPUTierRescue") as a small, consistent efficiency
+    gain for AK4/AK8/b-jets/tau jets/MET without a measurable fake-rate cost.
 
-    No tagger rerun (addBTagInfo=False, unlike plain/CHS above): PUPPI
-    continuously reweights every constituent in [0,1], a fundamentally
-    different distribution shift from CHS's binary keep/drop, so the
-    scouting UParT tagger (trained on un-reweighted constituents) would be
-    evaluated far outside its training distribution -- same rationale the
-    calibration package's own PUPPI variants use.
+    No tagger on these jets: PUPPI reweights every constituent in [0,1], far
+    outside the training distribution of the scouting UParT models.
     """
-    # See the matching comment in customizeForScoutingAK4ReclusteredJets on
-    # why this needs to gate the MC-only genPartonMatch/genJetMatch/
-    # getJetMCFlavour/addJetFlavourInfo flags below.
-    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
-
     from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
-    from PhysicsTools.PatAlgos.recoLayer0.jetCorrFactors_cfi import patJetCorrFactors
-    from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
-    from PhysicsTools.PatAlgos.recoLayer0.jetTracksCharge_cff import patJetCharge
-    from PhysicsTools.PatAlgos.producersLayer1.jetProducer_cfi import _patJets
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetMatch_cfi import patJetGenJetMatch, patJetPartonMatch
-    from PhysicsTools.NanoAOD.jetMC_cff import patJetPartonsNano
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetFlavourId_cff import patJetFlavourAssociation
     from CommonTools.PileupAlgos.Puppi_cff import puppi
 
-    # Track-matched vertex association: fixes particle.vertex()'s ~100um
-    # position-coincidence bug for charged candidates (see the
-    # scouting_vertex_association_bug memory) via a genuine per-vertex dz
-    # scan against matched reco::Track objects. Required both for the PUPPI
-    # tune's own useVertexAssociation path and for the PU-tier rescue's
-    # dzSigToPV/dzSigToVertex0 inputs below (filled by this same producer
-    # instance).
+    # Track-matched vertex association: a per-vertex dz scan with the matched
+    # reco::Tracks instead of the unreliable online particle.vertex(). Needed by
+    # the PUPPI vertex association and for the dzSigToPV/dzSigToVertex0 inputs
+    # of the PU-tier rescue (filled by the same producer).
     if not hasattr(process, "packedPFCandidatesTrackMatchedVtxAssoc"):
         process.packedPFCandidatesTrackMatchedVtxAssoc = process.packedPFCandidates.clone(
             useImprovedVertexAssociation = cms.bool(True),
@@ -1022,16 +748,12 @@ def customizeForScoutingAK4PuppiJets(process, pName):
     # Eta-segmented central MedEtaSF (5 bins, [0,0.5,1.0,1.5,2.0,2.5]):
     # PuppiAlgo::fixAlgoEtaBin (PuppiAlgo.cc) reads etaMin/etaMax/ptMin/
     # MedEtaSF/RMSEtaSF/MinNeutralPt/MinNeutralPtSlope with a raw
-    # std::vector::operator[], NO bounds checking -- all 6 MUST end up the
-    # SAME length or PuppiAlgo indexes out of bounds (undefined behavior,
-    # not a clean exception). ptMin/RMSEtaSF/MinNeutralPt replicate the
-    # cfi-registered flat defaults (0.0/1.0/0.2) across all 5 bins -- only
-    # MedEtaSF is actually eta-segmented in this tune. MinNeutralPtSlope stays
-    # at the cfi default 0.015 ("ptMax4" in ScoutingPuppiCalibration's
-    # variants.py). 0.03 was production for the v21 calibration production
-    # only (2026-10-29/30): at the same real-jet yield above threshold it gave
-    # 12-18% MORE fake jets than 0.015 (QCD, the excess growing with pileup),
-    # with 1-2% worse resolution below 40 GeV.
+    # std::vector::operator[], NO bounds checking -- all of them MUST have the
+    # SAME length. ptMin/RMSEtaSF/MinNeutralPt replicate the cfi defaults
+    # (0.0/1.0/0.2) in all bins; only MedEtaSF is eta-segmented.
+    # MinNeutralPtSlope stays at the cfi default 0.015: 0.03 (v21 calibration
+    # production) gave 12-18% more fake jets in QCD at the same real-jet yield
+    # (the excess growing with pileup), with 1-2% worse resolution below 40 GeV.
     process.scoutingPuppi.algos[0].etaMin = cms.vdouble(0.0, 0.5, 1.0, 1.5, 2.0)
     process.scoutingPuppi.algos[0].etaMax = cms.vdouble(0.5, 1.0, 1.5, 2.0, 2.5)
     process.scoutingPuppi.algos[0].ptMin = cms.vdouble(0.0, 0.0, 0.0, 0.0, 0.0)
@@ -1040,6 +762,7 @@ def customizeForScoutingAK4PuppiJets(process, pName):
     process.scoutingPuppi.algos[0].MinNeutralPt = cms.vdouble(0.2, 0.2, 0.2, 0.2, 0.2)
     process.scoutingPuppi.algos[0].MinNeutralPtSlope = cms.vdouble(0.015, 0.015, 0.015, 0.015, 0.015)
 
+    jets = "recoScoutingPFJetReclusterPUPPI"
     process.recoScoutingPFJetReclusterPUPPI = ak4PFJets.clone(
         src = ("packedPFCandidatesTrackMatchedVtxAssoc", "recoCands", pName),
         applyWeight = True,
@@ -1047,103 +770,17 @@ def customizeForScoutingAK4PuppiJets(process, pName):
         jetPtMin = 5,
     )
 
-    # See SCOUTING_PUPPI_L1_RHO_SCALE at the top of this file; shared with
-    # the AK8 PUPPI jets below.
-    process.fixedGridRhoFastjetAllScaledPUPPI = cms.EDProducer("ScoutingRhoProducer",
-        src = cms.InputTag("fixedGridRhoFastjetAll"),
-        scale = cms.double(SCOUTING_PUPPI_L1_RHO_SCALE),
-    )
-
-    process.scoutingPFJetReclusterPUPPICorrFactors = patJetCorrFactors.clone(
-        src = "recoScoutingPFJetReclusterPUPPI",
-        levels = cms.vstring("L1FastJet", "L2Relative", "L3Absolute", "L2L3Residual"),
-        payload = cms.string("AK4PFHLT"),
-        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        rho = cms.InputTag("fixedGridRhoFastjetAllScaledPUPPI"),
-    )
-
-    process.scoutingPFJetReclusterPUPPITracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
-        jets = cms.InputTag("recoScoutingPFJetReclusterPUPPI"),
-        coneSize = cms.double(0.4),
-        tracks = cms.InputTag("scoutingTracks"),
-        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-    process.scoutingPFJetReclusterPUPPICharge = patJetCharge.clone(
-        src = cms.InputTag("scoutingPFJetReclusterPUPPITracksAssociatorAtVertex"),
-    )
-
-    process.patScoutingPFJetReclusterPUPPI = _patJets.clone(
-        jetSource = "recoScoutingPFJetReclusterPUPPI",
-        addJetCorrFactors = True,
-        jetCorrFactorsSource = ["scoutingPFJetReclusterPUPPICorrFactors"],
-        addBTagInfo = False,
-        addDiscriminators = False,
-        addAssociatedTracks = False,
-        addJetCharge = True,
-        jetChargeSource = "scoutingPFJetReclusterPUPPICharge",
-        addGenPartonMatch = runOnMC,
-        embedGenPartonMatch = runOnMC,
-        genPartonMatch = cms.InputTag("scoutingPFJetReclusterPUPPIGenPartonMatch"),
-        addGenJetMatch = runOnMC,
-        embedGenJetMatch = runOnMC,
-        genJetMatch = cms.InputTag("scoutingPFJetReclusterPUPPIGenJetMatch"),
-        getJetMCFlavour = runOnMC,
-        useLegacyJetMCFlavour = False,
-        addJetFlavourInfo = runOnMC,
-        JetFlavourInfoSource = cms.InputTag("scoutingPFJetReclusterPUPPIFlavourAssociation"),
-    )
-
-    process.slimmedJetsPUPPI = cms.EDProducer("PATJetSlimmer",
-        src = cms.InputTag("patScoutingPFJetReclusterPUPPI"),
-        # PUPPI does not drop constituents, but the jets ARE clustered from
-        # packedPFCandidatesTrackMatchedVtxAssoc:recoCands, so their
-        # daughters are Ptrs into THAT product -- rekeyDaughters must come
-        # from the matching producer instance, not the base
-        # packedPFCandidates (same requirement CHS's own slimmedJetsCHS
-        # documents for its own CHS-specific candidate product).
-        packedPFCandidates = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "", pName),
-        dropJetVars = cms.string("1"),
-        dropDaughters = cms.string("0"),
-        rekeyDaughters = cms.string("1"),
-        dropTrackRefs = cms.string("1"),
-        dropSpecific = cms.string("0"),
-        dropTagInfos = cms.string("1"),
-        modifyJets = cms.bool(True),
-        mixedDaughters = cms.bool(False),
-        modifierConfig = cms.PSet(modifications = cms.VPSet()),
-    )
-
-    process.scoutingPFJetReclusterPUPPIGenJetMatch = patJetGenJetMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetReclusterPUPPI"),
-        matched = cms.InputTag("slimmedGenJets"),
-        resolveByMatchQuality = cms.bool(True),
-    )
-    process.scoutingPFJetReclusterPUPPIGenPartonMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("recoScoutingPFJetReclusterPUPPI"),
-        matched = cms.InputTag("prunedGenParticles"),
-    )
-    # genPartIdx (separate from the genParton() embedding above): matches
-    # against finalGenParticles, mirroring scoutingPFJetReclusterGenParticleMatch/
-    # scoutingPFJetReclusterCHSGenParticleMatch above. src must be
-    # patScoutingPFJetReclusterPUPPI, not recoScoutingPFJetReclusterPUPPI --
-    # same requirement those two document.
-    process.scoutingPFJetReclusterPUPPIGenParticleMatch = patJetPartonMatch.clone(
-        src = cms.InputTag("patScoutingPFJetReclusterPUPPI"),
-        matched = cms.InputTag("finalGenParticles"),
-        mcPdgId = cms.vint32(),
-        mcStatus = cms.vint32(),
-        maxDPtRel = cms.double(1e9),
-    )
-    if not hasattr(process, "patJetPartonsNano"):
-        process.patJetPartonsNano = patJetPartonsNano
-    process.scoutingPFJetReclusterPUPPIFlavourAssociation = patJetFlavourAssociation.clone(
-        jets = cms.InputTag("recoScoutingPFJetReclusterPUPPI"),
-        weights = cms.InputTag("scoutingPuppi"),
-        bHadrons = cms.InputTag("patJetPartonsNano", "bHadrons"),
-        cHadrons = cms.InputTag("patJetPartonsNano", "cHadrons"),
-        partons = cms.InputTag("patJetPartonsNano", "physicsPartons"),
-        leptons = cms.InputTag("patJetPartonsNano", "leptons"),
-    )
+    # See SCOUTING_PUPPI_L1_RHO_SCALE at the top of this file.
+    process.fixedGridRhoFastjetAllScaledPUPPI = _scaledRho(SCOUTING_PUPPI_L1_RHO_SCALE)
+    _addJetCorrectionsAndCharge(process, "scoutingPFJetReclusterPUPPI", jets, "AK4PFHLT", pName,
+                                rho="fixedGridRhoFastjetAllScaledPUPPI")
+    _addPatJets(process, "scoutingPFJetReclusterPUPPI", "patScoutingPFJetReclusterPUPPI", jets)
+    # the jets' daughters point into packedPFCandidatesTrackMatchedVtxAssoc, so the daughters are rekeyed with
+    # its association
+    _addSlimmedJets(process, "slimmedJetsPUPPI", "patScoutingPFJetReclusterPUPPI",
+                    "packedPFCandidatesTrackMatchedVtxAssoc", pName)
+    _addJetGenMatching(process, "scoutingPFJetReclusterPUPPI", jets, "patScoutingPFJetReclusterPUPPI",
+                       genJets="slimmedGenJets", weights="scoutingPuppi")
 
     process.scoutingPFJetReclusterPUPPITask = cms.Task(
             process.packedPFCandidatesTrackMatchedVtxAssoc,
@@ -1168,35 +805,13 @@ def customizeForScoutingAK4PuppiJets(process, pName):
 
 
 def customizeForScoutingAK8PuppiJets(process, pName):
-    """PUPPI-weighted AK8 scouting jets, same production tune as
-    customizeForScoutingAK4PuppiJets (PUPPI weights are a per-candidate
-    quantity, independent of jet clustering radius, so the SAME
-    scoutingPuppi PuppiProducer instance is reused here -- only the
-    clustering radius/pt floor differ). Must run AFTER
-    customizeForScoutingAK4PuppiJets for that reason.
-
-    jetPtMin=170 (not lowered like AK4's 5) and addGenPartonMatch=False,
-    matching the existing plain-AK8 collection's own conventions
-    (customizeForScoutingAK8ReclusteredJets above) -- these are boosted-decay
-    validation jets, not a general low-pT AK8 sample, and AK8 has no
-    established GenPartIdx/FlavourCategory table anywhere else in this file
-    either.
-    """
-    # See the matching comment in customizeForScoutingAK4ReclusteredJets on
-    # why this needs to gate the MC-only genJetMatch/getJetMCFlavour/
-    # addJetFlavourInfo flags below (addGenPartonMatch is already False here
-    # regardless of runOnMC -- see the docstring above).
-    runOnMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
-
+    """PUPPI-weighted AK8 scouting jets, with the PUPPI weights (scoutingPuppi)
+    of customizeForScoutingAK4PuppiJets, which must run first. jetPtMin=170 and
+    no gen parton matching, as for the plain AK8 jets: these are boosted-decay
+    validation jets."""
     from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
-    from PhysicsTools.PatAlgos.recoLayer0.jetCorrFactors_cfi import patJetCorrFactors
-    from RecoJets.JetAssociationProducers.ak4JTA_cff import ak4JetTracksAssociatorAtVertex
-    from PhysicsTools.PatAlgos.recoLayer0.jetTracksCharge_cff import patJetCharge
-    from PhysicsTools.PatAlgos.producersLayer1.jetProducer_cfi import _patJets
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetMatch_cfi import patJetGenJetMatch
-    from PhysicsTools.NanoAOD.jetMC_cff import patJetPartonsNano
-    from PhysicsTools.PatAlgos.mcMatchLayer0.jetFlavourId_cff import patJetFlavourAssociation
 
+    jets = "recoScoutingFatPFJetReclusterPUPPI"
     process.recoScoutingFatPFJetReclusterPUPPI = ak4PFJets.clone(
         src = ("packedPFCandidatesTrackMatchedVtxAssoc", "recoCands", pName),
         applyWeight = True,
@@ -1204,77 +819,15 @@ def customizeForScoutingAK8PuppiJets(process, pName):
         rParam = 0.8,
         jetPtMin = 170.0,
     )
-    process.fixedGridRhoFastjetAllScaledPUPPIAK8 = cms.EDProducer("ScoutingRhoProducer",
-        src = cms.InputTag("fixedGridRhoFastjetAll"),
-        scale = cms.double(SCOUTING_PUPPI_AK8_L1_RHO_SCALE),
-    )
-    process.scoutingFatPFJetReclusterPUPPICorrFactors = patJetCorrFactors.clone(
-        src = "recoScoutingFatPFJetReclusterPUPPI",
-        levels = cms.vstring("L1FastJet", "L2Relative", "L3Absolute", "L2L3Residual"),
-        payload = cms.string("AK8PFHLT"),
-        primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-        rho = cms.InputTag("fixedGridRhoFastjetAllScaledPUPPIAK8"),
-    )
-    process.scoutingFatPFJetReclusterPUPPITracksAssociatorAtVertex = ak4JetTracksAssociatorAtVertex.clone(
-        jets = cms.InputTag("recoScoutingFatPFJetReclusterPUPPI"),
-        coneSize = cms.double(0.4),  # as for all jet sizes in PAT (jetTools), used for the jet charge
-        tracks = cms.InputTag("scoutingTracks"),
-        pvSrc = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
-    )
-    process.scoutingFatPFJetReclusterPUPPICharge = patJetCharge.clone(
-        src = cms.InputTag("scoutingFatPFJetReclusterPUPPITracksAssociatorAtVertex"),
-    )
-
-    process.patScoutingFatPFJetReclusterPUPPI = _patJets.clone(
-        jetSource = "recoScoutingFatPFJetReclusterPUPPI",
-        addJetCorrFactors = True,
-        jetCorrFactorsSource = ["scoutingFatPFJetReclusterPUPPICorrFactors"],
-        addBTagInfo = False,
-        addDiscriminators = False,
-        addAssociatedTracks = False,
-        addJetCharge = True,
-        jetChargeSource = "scoutingFatPFJetReclusterPUPPICharge",
-        addGenPartonMatch = False,
-        embedGenPartonMatch = False,
-        addGenJetMatch = runOnMC,
-        embedGenJetMatch = runOnMC,
-        genJetMatch = cms.InputTag("scoutingFatPFJetReclusterPUPPIGenJetMatch"),
-        getJetMCFlavour = runOnMC,
-        useLegacyJetMCFlavour = False,
-        addJetFlavourInfo = runOnMC,
-        JetFlavourInfoSource = cms.InputTag("scoutingFatPFJetReclusterPUPPIFlavourAssociation"),
-    )
-
-    process.slimmedJetsAK8PUPPI = cms.EDProducer("PATJetSlimmer",
-        src = cms.InputTag("patScoutingFatPFJetReclusterPUPPI"),
-        packedPFCandidates = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "", pName),
-        dropJetVars = cms.string("1"),
-        dropDaughters = cms.string("0"),
-        rekeyDaughters = cms.string("1"),
-        dropTrackRefs = cms.string("1"),
-        dropSpecific = cms.string("0"),
-        dropTagInfos = cms.string("1"),
-        modifyJets = cms.bool(True),
-        mixedDaughters = cms.bool(False),
-        modifierConfig = cms.PSet(modifications = cms.VPSet()),
-    )
-
-    process.scoutingFatPFJetReclusterPUPPIGenJetMatch = patJetGenJetMatch.clone(
-        src = cms.InputTag("recoScoutingFatPFJetReclusterPUPPI"),
-        matched = cms.InputTag("slimmedGenJetsAK8"),
-        resolveByMatchQuality = cms.bool(True),
-    )
-    if not hasattr(process, "patJetPartonsNano"):
-        process.patJetPartonsNano = patJetPartonsNano
-    process.scoutingFatPFJetReclusterPUPPIFlavourAssociation = patJetFlavourAssociation.clone(
-        jets = cms.InputTag("recoScoutingFatPFJetReclusterPUPPI"),
-        rParam = cms.double(0.8),
-        weights = cms.InputTag("scoutingPuppi"),
-        bHadrons = cms.InputTag("patJetPartonsNano", "bHadrons"),
-        cHadrons = cms.InputTag("patJetPartonsNano", "cHadrons"),
-        partons = cms.InputTag("patJetPartonsNano", "physicsPartons"),
-        leptons = cms.InputTag("patJetPartonsNano", "leptons"),
-    )
+    process.fixedGridRhoFastjetAllScaledPUPPIAK8 = _scaledRho(SCOUTING_PUPPI_AK8_L1_RHO_SCALE)
+    _addJetCorrectionsAndCharge(process, "scoutingFatPFJetReclusterPUPPI", jets, "AK8PFHLT", pName,
+                                rho="fixedGridRhoFastjetAllScaledPUPPIAK8")
+    _addPatJets(process, "scoutingFatPFJetReclusterPUPPI", "patScoutingFatPFJetReclusterPUPPI", jets,
+                partonMatch=False)
+    _addSlimmedJets(process, "slimmedJetsAK8PUPPI", "patScoutingFatPFJetReclusterPUPPI",
+                    "packedPFCandidatesTrackMatchedVtxAssoc", pName)
+    _addJetGenMatching(process, "scoutingFatPFJetReclusterPUPPI", jets, "patScoutingFatPFJetReclusterPUPPI",
+                       genJets="slimmedGenJetsAK8", rParam=0.8, weights="scoutingPuppi", partonMatch=False)
 
     process.scoutingFatPFJetReclusterPUPPITask = cms.Task(
             process.recoScoutingFatPFJetReclusterPUPPI,
@@ -1581,58 +1134,15 @@ def customiseScoutingNanoDerived(process, pName):
         nConstituents = Var("numberOfDaughters()", int, doc="number of particles in the jet"),
     )    
 
-    from PhysicsTools.NanoAOD.simplePATJetFlatTableProducer_cfi import simplePATJetFlatTableProducer
-    process.scoutingPFJetRecluster2Table = simplePATJetFlatTableProducer.clone(
-        src = cms.InputTag("patScoutingPFJetRecluster"),
-        name = cms.string("ScoutingPFJetRecluster2"),
-        doc = cms.string(""),
-        cut = cms.string(""),
-        variables = cms.PSet(
-            PFJetVariables,
-            rawFactor = Var("1.-jecFactor('Uncorrected')", float, doc="1 - Factor to get back to raw pT", precision=10),
-            charge = Var("jetCharge()", float, doc="charge", precision=10),
-            scoutUParT_probb = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probb'):-1", float, doc="scouting uParT tagger b raw score", precision=10),
-            scoutUParT_probbb = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probbb'):-1", float, doc="scouting uParT tagger bb raw score", precision=10),
-            scoutUParT_probleptonicB = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probleptonicB'):-1", float, doc="scouting uParT tagger leptonicB raw score", precision=10),
-            scoutUParT_probc = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probc'):-1", float, doc="scouting uParT tagger c raw score", precision=10),
-            scoutUParT_probuds = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probuds'):-1", float, doc="scouting uParT tagger uds raw score", precision=10),
-            scoutUParT_probg = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags:probg'):-1", float, doc="scouting uParT tagger g raw score", precision=10),
-            scoutUParT_probb_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probb'):-1", float, doc="scouting uParT tagger b raw score TT4Q", precision=10),
-            scoutUParT_probbb_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probbb'):-1", float, doc="scouting uParT tagger bb raw score TT4Q", precision=10),
-            scoutUParT_probleptonicB_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probleptonicB'):-1", float, doc="scouting uParT tagger leptonicB raw score TT4Q", precision=10),
-            scoutUParT_probc_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probc'):-1", float, doc="scouting uParT tagger c raw score TT4Q", precision=10),
-            scoutUParT_probuds_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probuds'):-1", float, doc="scouting uParT tagger uds raw score TT4Q", precision=10),
-            scoutUParT_probg_TT4Q = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q:probg'):-1", float, doc="scouting uParT tagger g raw score TT4Q", precision=10),
-           
-        ),
-    )
-
-    # CHS jets: kinematics + JEC only (no tagger discriminators)
-    process.scoutingPFJetReclusterCHS2Table = simplePATJetFlatTableProducer.clone(
-        src = cms.InputTag("patScoutingPFJetReclusterCHS"),
-        name = cms.string("ScoutingPFJetReclusterCHS"),
-        doc = cms.string("AK4 scouting jets reclustered with charged-hadron subtraction (CHS)"),
-        cut = cms.string(""),
-        variables = cms.PSet(
-            PFJetVariables,
-            rawFactor = Var("1.-jecFactor('Uncorrected')", float, doc="1 - Factor to get back to raw pT", precision=10),
-            charge = Var("jetCharge()", float, doc="charge", precision=10),
-            scoutUParT_probb = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probb'):-1", float, doc="scouting uParT tagger b raw score", precision=10),
-            scoutUParT_probc = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probc'):-1", float, doc="scouting uParT tagger c raw score", precision=10),
-            scoutUParT_probuds = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probuds'):-1", float, doc="scouting uParT tagger uds raw score", precision=10),
-            scoutUParT_probg = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probg'):-1", float, doc="scouting uParT tagger g raw score", precision=10),
-            scoutUParT_probtaup = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probtaup'):-1", float, doc="scouting uParT tagger taup raw score", precision=10),
-            scoutUParT_probtaum = Var("?(pt>=15)&&(abs(eta)<=2.5)?bDiscriminator('scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS:probtaum'):-1", float, doc="scouting uParT tagger taum raw score", precision=10),
-          
-        ),
-    )
-
-    from PhysicsTools.NanoAOD.jetMC_cff import jetMCTable
-    process.scoutingPFJetRecluster2MCTable = jetMCTable.clone(
-        src = process.scoutingPFJetRecluster2Table.src,
-        name = process.scoutingPFJetRecluster2Table.name,
-        cut = process.scoutingPFJetRecluster2Table.cut,
-    )
+    from PhysicsTools.NanoAOD.jetMC_cff import jetMCTable, fatJetMCTable, genJetAK8Table
+    _addJetTables(process, "scoutingPFJetRecluster2", "patScoutingPFJetRecluster", "ScoutingPFJetRecluster2", "",
+                  PFJetVariables, jetMCTable, genParticleMatch="scoutingPFJetReclusterGenParticleMatch",
+                  extraVariables=dict(
+                      _uparTScoreVariables("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags",
+                                           ('probb', 'probbb', 'probleptonicB', 'probc', 'probuds', 'probg')),
+                      **_uparTScoreVariables("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q",
+                                             ('probb', 'probbb', 'probleptonicB', 'probc', 'probuds', 'probg'),
+                                             suffix="TT4Q")))
 
     # DeepNTuples-style jet flavour category, following the categorization in
     # DeepNTuples/DeepNtuplizer/src/helpers.cc (deep_ntuples::jet_flavour), minus
@@ -1649,66 +1159,19 @@ def customiseScoutingNanoDerived(process, pName):
                 "the muon/electron/tau sub-categories of that scheme are not produced and never appear"),
     )
 
-    process.scoutingPFJetReclusterCHS2MCTable = jetMCTable.clone(
-        src = process.scoutingPFJetReclusterCHS2Table.src,
-        name = process.scoutingPFJetReclusterCHS2Table.name,
-        cut = process.scoutingPFJetReclusterCHS2Table.cut,
-    )
+    _addJetTables(process, "scoutingPFJetReclusterCHS2", "patScoutingPFJetReclusterCHS", "ScoutingPFJetReclusterCHS",
+                  "AK4 scouting jets reclustered with charged-hadron subtraction (CHS)",
+                  PFJetVariables, jetMCTable, genParticleMatch="scoutingPFJetReclusterCHSGenParticleMatch",
+                  extraVariables=_uparTScoreVariables("scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsCHS",
+                                                      ('probb', 'probc', 'probuds', 'probg', 'probtaup', 'probtaum')))
 
-    # Matched gen particle index (only): independent extension table
-    # (CandMCMatchTableProducer builds its own nanoaod::FlatTable, merged by
-    # objName -- it can't be wired via ExtVar into the *MCTable above).
-    process.scoutingPFJetRecluster2GenPartIdxTable = cms.EDProducer("CandMCMatchTableProducer",
-        src = process.scoutingPFJetRecluster2Table.src,
-        mcMap = cms.InputTag("scoutingPFJetReclusterGenParticleMatch"),
-        objName = process.scoutingPFJetRecluster2Table.name,
-        objType = cms.string("Other"),
-        branchName = cms.string("genPart"),
-        docString = cms.string("MC matching of AK4 jet axis to nearest parton (via patJetPartonMatch) into GenPart"),
-    )
+    _addJetTables(process, "scoutingPFJetReclusterPUPPI", "patScoutingPFJetReclusterPUPPI", "ScoutingPFJetReclusterPUPPI",
+                  "AK4 scouting jets reclustered with PUPPI weighting (production tune: eta-segmented "
+                  "MedEtaSF + PtMaxChargedUnassociated=4 + the sv_or_margin PU-tier rescue; JEC AK4PFHLT "
+                  "with the L1 rho scaled by %.2f)" % SCOUTING_PUPPI_L1_RHO_SCALE,
+                  PFJetVariables, jetMCTable, genParticleMatch="scoutingPFJetReclusterPUPPIGenParticleMatch")
 
-    process.scoutingPFJetReclusterCHS2GenPartIdxTable = cms.EDProducer("CandMCMatchTableProducer",
-        src = process.scoutingPFJetReclusterCHS2Table.src,
-        mcMap = cms.InputTag("scoutingPFJetReclusterCHSGenParticleMatch"),
-        objName = process.scoutingPFJetReclusterCHS2Table.name,
-        objType = cms.string("Other"),
-        branchName = cms.string("genPart"),
-        docString = cms.string("MC matching of AK4 jet axis to nearest parton (via patJetPartonMatch) into GenPart"),
-    )
-
-    # --- PUPPI AK4: kinematics + JEC only (no tagger discriminators, same
-    # scope as CHS above) ---
-    process.scoutingPFJetReclusterPUPPITable = simplePATJetFlatTableProducer.clone(
-        src = cms.InputTag("patScoutingPFJetReclusterPUPPI"),
-        name = cms.string("ScoutingPFJetReclusterPUPPI"),
-        doc = cms.string("AK4 scouting jets reclustered with PUPPI weighting (production tune: eta-segmented "
-                          "MedEtaSF + PtMaxChargedUnassociated=4 + the sv_or_margin PU-tier rescue; JEC AK4PFHLT "
-                          "with the L1 rho scaled by %.2f)" % SCOUTING_PUPPI_L1_RHO_SCALE),
-        cut = cms.string(""),
-        variables = cms.PSet(
-            PFJetVariables,
-            rawFactor = Var("1.-jecFactor('Uncorrected')", float, doc="1 - Factor to get back to raw pT", precision=10),
-            charge = Var("jetCharge()", float, doc="charge", precision=10),
-        ),
-    )
-    process.scoutingPFJetReclusterPUPPIMCTable = jetMCTable.clone(
-        src = process.scoutingPFJetReclusterPUPPITable.src,
-        name = process.scoutingPFJetReclusterPUPPITable.name,
-        cut = process.scoutingPFJetReclusterPUPPITable.cut,
-    )
-    process.scoutingPFJetReclusterPUPPIGenPartIdxTable = cms.EDProducer("CandMCMatchTableProducer",
-        src = process.scoutingPFJetReclusterPUPPITable.src,
-        mcMap = cms.InputTag("scoutingPFJetReclusterPUPPIGenParticleMatch"),
-        objName = process.scoutingPFJetReclusterPUPPITable.name,
-        objType = cms.string("Other"),
-        branchName = cms.string("genPart"),
-        docString = cms.string("MC matching of AK4 jet axis to nearest parton (via patJetPartonMatch) into GenPart"),
-    )
-
-    # --- PUPPI AK8: same tune, rParam=0.8/jetPtMin=170 -- see
-    # customizeForScoutingAK8PuppiJets. AK8JetVariables/genJetAK8Table
-    # mirror ScoutingPuppiCalibration's own _addAK8Jets, since AK8 gen
-    # truth was never wired into production NanoAOD before this. ---
+    # AK8 PUPPI jets: AK8 gen jets are not in the scouting NanoAOD otherwise
     AK8JetVariables = cms.PSet(
         P4Vars,
         area = Var("jetArea()", float, doc="jet catchment area, for JECs", precision=10),
@@ -1718,30 +1181,15 @@ def customiseScoutingNanoDerived(process, pName):
         neEmEF = Var("neutralEmEnergyFraction()", float, doc="neutral Electromagnetic Energy Fraction", precision=10),
         nConstituents = Var("numberOfDaughters()", int, doc="number of particles in the jet"),
     )
-    from PhysicsTools.NanoAOD.jetMC_cff import fatJetMCTable, genJetAK8Table
-    isMC = hasattr(process, "NANOEDMAODSIMoutput") or hasattr(process, "NANOAODSIMoutput")
-    if isMC and not hasattr(process, "genJetAK8Table"):
+    if _runOnMC(process) and not hasattr(process, "genJetAK8Table"):
         process.genJetAK8Table = genJetAK8Table.clone()
         process.genJetAK8TableTask = cms.Task(process.genJetAK8Table)
         process.scoutingNanoSequence.associate(process.genJetAK8TableTask)
-
-    process.scoutingFatPFJetReclusterPUPPITable = simplePATJetFlatTableProducer.clone(
-        src = cms.InputTag("patScoutingFatPFJetReclusterPUPPI"),
-        name = cms.string("ScoutingFatPFJetReclusterPUPPI"),
-        doc = cms.string("AK8 scouting jets reclustered with PUPPI weighting, same production tune as "
-                          "ScoutingPFJetReclusterPUPPI, for boosted-decay validation"),
-        cut = cms.string(""),
-        variables = cms.PSet(
-            AK8JetVariables,
-            rawFactor = Var("1.-jecFactor('Uncorrected')", float, doc="1 - Factor to get back to raw pT", precision=10),
-            charge = Var("jetCharge()", float, doc="charge", precision=10),
-        ),
-    )
-    process.scoutingFatPFJetReclusterPUPPIMCTable = fatJetMCTable.clone(
-        src = process.scoutingFatPFJetReclusterPUPPITable.src,
-        name = process.scoutingFatPFJetReclusterPUPPITable.name,
-        cut = process.scoutingFatPFJetReclusterPUPPITable.cut,
-    )
+    _addJetTables(process, "scoutingFatPFJetReclusterPUPPI", "patScoutingFatPFJetReclusterPUPPI",
+                  "ScoutingFatPFJetReclusterPUPPI",
+                  "AK8 scouting jets reclustered with PUPPI weighting, same production tune as "
+                  "ScoutingPFJetReclusterPUPPI, for boosted-decay validation",
+                  AK8JetVariables, fatJetMCTable)
 
     process.scoutingPFJetRecluster2TableTask = cms.Task( process.scoutingSecondaryVertexTask, process.scoutingCandidateSecondaryVertexTask, process.scoutingV0Task, process.scoutingLostTracksTask, process.scoutingPFJetRecluster2Task, process.scoutingPFJetRecluster2Table)
     process.scoutingNanoSequence.associate(process.scoutingPFJetRecluster2TableTask)
@@ -1755,8 +1203,7 @@ def customiseScoutingNanoDerived(process, pName):
     process.scoutingFatPFJetReclusterPUPPITableTask = cms.Task(process.scoutingFatPFJetReclusterPUPPITable)
     process.scoutingNanoSequence.associate(process.scoutingFatPFJetReclusterPUPPITableTask)
 
-    runOnMC = hasattr(process,"NANOEDMAODSIMoutput") or hasattr(process,"NANOAODSIMoutput")
-    if runOnMC:
+    if _runOnMC(process):
         process.scoutingPFJetRecluster2MCTableTask = cms.Task(process.scoutingPFJetRecluster2MCTask, process.scoutingPFJetRecluster2FlavourCategory, process.scoutingPFJetRecluster2MCTable, process.scoutingPFJetRecluster2GenPartIdxTable)
         process.scoutingNanoSequence.associate(process.scoutingPFJetRecluster2MCTableTask)
 
