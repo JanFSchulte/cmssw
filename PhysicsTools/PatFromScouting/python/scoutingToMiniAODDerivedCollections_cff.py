@@ -11,7 +11,7 @@ from Configuration.ProcessModifiers.unifiedparticleTransformerAK4SonicTriton_cff
 # pileup-independent median response for 20-40 GeV jets (|eta|<2.5) in QCD MC
 # (plain jets would want ~0.8 by the same criterion; they are left unscaled).
 # Derived 2026-10-30 on the v21 calibration production for the jets this file
-# now builds (re-sorted vertices, PUPPI PtMaxCharged=4 / MinNeutralPtSlope
+# now builds (re-sorted vertices, PUPPI PtMaxChargedUnassociated=4 / MinNeutralPtSlope
 # 0.015): ScoutingPuppiCalibration analysis/results/jec_kscan_stored.py, the
 # production L1 rule re-applied to the stored jets, 10 files per QCD HT bin.
 # Zero crossings at gen pT 20-40 / 40-100: CHS 0.658 / 0.691, PUPPI 0.674 /
@@ -982,7 +982,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
 def customizeForScoutingAK4PuppiJets(process, pName):
     """PUPPI-weighted AK4 scouting jets, using the locked-in production
     PUPPI tune: eta-segmented central MedEtaSF (data-derived via
-    derive_eta_calibration.py) + PtMaxCharged=4 (unassociated-charged
+    derive_eta_calibration.py) + PtMaxChargedUnassociated=4 (unassociated-charged
     recovery, calibrated against offline PF candidates; was 35 before
     2026-10-26) + the sv_or_margin PU-tier rescue (now
     real C++ in PuppiProducer.cc/PuppiContainer.cc's usePUTierRescue
@@ -1024,7 +1024,7 @@ def customizeForScoutingAK4PuppiJets(process, pName):
     # scouting_vertex_association_bug memory) via a genuine per-vertex dz
     # scan against matched reco::Track objects. Required both for the PUPPI
     # tune's own useVertexAssociation path and for the PU-tier rescue's
-    # dzSigToPV/runnerUpDzSig inputs below (filled by this same producer
+    # dzSigToPV/dzSigToVertex0 inputs below (filled by this same producer
     # instance).
     if not hasattr(process, "packedPFCandidatesTrackMatchedVtxAssoc"):
         process.packedPFCandidatesTrackMatchedVtxAssoc = process.packedPFCandidates.clone(
@@ -1056,12 +1056,12 @@ def customizeForScoutingAK4PuppiJets(process, pName):
         # matched to the offline PF candidate of the same track, this bucket
         # (after the dz-scan association) is ~68% offline-PV at 3.5-4 GeV,
         # ~84% at 4-4.5 GeV and >92% above 5 GeV (v18 QCD + HH->bbtautau).
-        PtMaxCharged = cms.double(4.0),
+        PtMaxChargedUnassociated = cms.double(4.0),
         usePUTierRescue = cms.bool(True),
         puTierRescueMarginCap = cms.double(5.0),
         puTierRescueSvIdx = cms.InputTag("scoutingPuppiPUTierRescueSVAssoc", "svIdx"),
         puTierRescueDzSigToPV = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "dzSigToPV", pName),
-        puTierRescueRunnerUpDzSig = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "runnerUpDzSig", pName),
+        puTierRescueDzSigToVertex0 = cms.InputTag("packedPFCandidatesTrackMatchedVtxAssoc", "dzSigToVertex0", pName),
     )
     # Eta-segmented central MedEtaSF (5 bins, [0,0.5,1.0,1.5,2.0,2.5]):
     # PuppiAlgo::fixAlgoEtaBin (PuppiAlgo.cc) reads etaMin/etaMax/ptMin/
@@ -1769,7 +1769,7 @@ def customiseScoutingNanoDerived(process, pName):
         src = cms.InputTag("patScoutingPFJetReclusterPUPPI"),
         name = cms.string("ScoutingPFJetReclusterPUPPI"),
         doc = cms.string("AK4 scouting jets reclustered with PUPPI weighting (production tune: eta-segmented "
-                          "MedEtaSF + PtMaxCharged=4 + the sv_or_margin PU-tier rescue; JEC AK4PFHLT "
+                          "MedEtaSF + PtMaxChargedUnassociated=4 + the sv_or_margin PU-tier rescue; JEC AK4PFHLT "
                           "with the L1 rho scaled by %.2f)" % SCOUTING_PUPPI_L1_RHO_SCALE),
         cut = cms.string(""),
         variables = cms.PSet(

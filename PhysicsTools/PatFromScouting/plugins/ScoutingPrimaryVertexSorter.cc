@@ -215,8 +215,9 @@ void ScoutingPrimaryVertexSorter::produce(edm::Event& iEvent, const edm::EventSe
       const float dzSig0 = particle.dzsig();
       const double dzErr0 =
           (dzSig0 != 0.f) ? std::abs(static_cast<double>(particle.dz()) / static_cast<double>(dzSig0)) : 0.;
-      const bool useTrack = tk && tkDzErr > 0. && std::isfinite(tkDzErr);
-      if (!useTrack && !(dzErr0 > 0.))
+      // as in the candidate producer: without a usable dz uncertainty the particle is not associated
+      const bool useTrack = tk != nullptr;
+      if (useTrack ? !(tkDzErr > 0. && std::isfinite(tkDzErr)) : !(dzErr0 > 0. && std::isfinite(dzErr0)))
         continue;
       for (size_t iv = 0; iv < nVtx; ++iv) {
         double dzI, dzE;

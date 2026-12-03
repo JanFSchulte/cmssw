@@ -309,14 +309,7 @@ PuppiContainer::Weights PuppiContainer::calculatePuppiWeights(const std::vector<
     if (rParticle.id == 1 && fApplyCHS)
       pWeight = 1;
     if (rParticle.id == 2 && fApplyCHS)
-      // rParticle.puTierRescueWeight defaults to 0, giving pWeight=0 exactly
-      // as before (the default hard PU-tier zero). A caller that opts into
-      // PuppiProducer's usePUTierRescue can set this per-candidate to blend
-      // toward the SAME chi2-based pWeight this candidate already computed
-      // above (getRMSAvg computes its alpha whenever the rescue weight is
-      // nonzero, also beyond etaMaxExtrap), in proportion to independent
-      // evidence the hard PU classification for this specific candidate may
-      // be wrong.
+      // 0 unless the candidate is rescued (puTierRescueWeight > 0, see PuppiProducer's usePUTierRescue)
       pWeight = rParticle.puTierRescueWeight * pWeight;
     //Apply weight of 1 for leptons if puppiNoLep
     if (rParticle.id == 3)

@@ -463,6 +463,7 @@ def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenc
             # softer pT-floor half of that same patch is already active for
             # every variant below without any params.py change.
             PtMaxCharged = params.get("ptMaxCharged", -1.),
+            PtMaxChargedUnassociated = params.get("ptMaxCharged", -1.),
             # Same kind of knob for charged candidates the dz scan assigns
             # to a PU vertex (PuppiProducer.cc, default -1/off).
             PtMaxChargedPUTier = params.get("ptMaxChargedPUTier", -1.),
@@ -513,7 +514,7 @@ def customiseForScoutingPuppiCalibration(process, pName, variants=None, referenc
             puppiClone.puTierRescueMarginCap = cms.double(params.get("puTierRescueMarginCap", 5.0))
             puppiClone.puTierRescueSvIdx = cms.InputTag(svAssocMod, "svIdx")
             puppiClone.puTierRescueDzSigToPV = cms.InputTag(candSrcMod, "dzSigToPV", pName)
-            puppiClone.puTierRescueRunnerUpDzSig = cms.InputTag(candSrcMod, "runnerUpDzSig", pName)
+            puppiClone.puTierRescueDzSigToVertex0 = cms.InputTag(candSrcMod, "dzSigToVertex0", pName)
         _applyVariantParams(puppiClone, params)
         setattr(process, puppiMod, puppiClone)
 
@@ -799,6 +800,7 @@ def customiseForScoutingPuppiWeightEmbedding(process, pName, variant="ptMax4",
             clonePackedCands = False,
             puppiDiagnostics = False,
             PtMaxCharged = params.get("ptMaxCharged", -1.),
+            PtMaxChargedUnassociated = params.get("ptMaxCharged", -1.),
         )
         # PU-tier rescue (2026-08-25/27) -- same recipe as the per-variant
         # block in customiseForScoutingPuppiCalibration, see that function's
@@ -821,7 +823,7 @@ def customiseForScoutingPuppiWeightEmbedding(process, pName, variant="ptMax4",
             puppiClone.puTierRescueMarginCap = cms.double(params.get("puTierRescueMarginCap", 5.0))
             puppiClone.puTierRescueSvIdx = cms.InputTag(svAssocMod, "svIdx")
             puppiClone.puTierRescueDzSigToPV = cms.InputTag(candSrcMod, "dzSigToPV", pName)
-            puppiClone.puTierRescueRunnerUpDzSig = cms.InputTag(candSrcMod, "runnerUpDzSig", pName)
+            puppiClone.puTierRescueDzSigToVertex0 = cms.InputTag(candSrcMod, "dzSigToVertex0", pName)
         _applyVariantParams(puppiClone, params)
         setattr(process, puppiMod, puppiClone)
 
@@ -903,8 +905,8 @@ def _dzDiagnosticExtVars(candSrcMod, pName):
     up on the SV-association diagnostic (_addCandidateSVAssociation) as a
     second, independent way to test whether the CompatibilityDz ("PU") tier
     hard-zero is misclassifying genuinely displaced hard-scatter tracks:
-    dzSigToPV/runnerUpDzSig let you check whether a PU-tier classification
-    was a close call (runnerUpDzSig - dzSigToPV small) against the leading
+    dzSigToPV/dzSigToVertex0 let you check whether a PU-tier classification
+    was a close call (dzSigToVertex0 - dzSigToPV small) against the leading
     vertex, or an unambiguous match to a pileup vertex.
     """
     from PhysicsTools.NanoAOD.common_cff import ExtVar
@@ -923,10 +925,15 @@ def _dzDiagnosticExtVars(candSrcMod, pName):
             precision=10),
         runnerUpDzSig = ExtVar(
             cms.InputTag(candSrcMod, "runnerUpDzSig", pName), float,
-            doc="|dz|/dzError significance of the SECOND-best (runner-up) vertex in the same search -- "
-                "(runnerUpDzSig - dzSigToPV) is a margin: small means the PV/PU vertex assignment was a "
-                "close call, large means it was unambiguous. NaN if fewer than 2 vertices exist (or the "
-                "same conditions as dzToPV).",
+            doc="|dz|/dzError significance of the second-nearest vertex in the same search. NaN if fewer "
+                "than 2 vertices exist (or the same conditions as dzToPV).",
+            precision=10),
+        dzSigToVertex0 = ExtVar(
+            cms.InputTag(candSrcMod, "dzSigToVertex0", pName), float,
+            doc="|dz|/dzError significance of vertex 0 (the leading vertex) in the same search; "
+                "(dzSigToVertex0 - dzSigToPV) is the margin used by the PUPPI PU-tier rescue: small means "
+                "the association against the leading vertex was a close call. NaN under the same "
+                "conditions as dzToPV.",
             precision=10),
     )
 

@@ -99,22 +99,15 @@ Run3ScoutingParticleToPackedCandidateProducer::Run3ScoutingParticleToPackedCandi
   // embed a PUPPI weight (computed against one instance's recoCands) into a
   // DIFFERENT instance's candidates (e.g. the CHS subset) correctly.
   produces<edm::ValueMap<int>>("origIdx");
-  // Study diagnostics (added 2026-08-13, following up on the ScoutingPuppi
-  // Calibration low-pT b/tau-jet efficiency mitigation study): dzToPV/
-  // dzSigToPV are the NEAREST vertex's dz/significance found by the
-  // improved-vertex-association search below, BEFORE the maxDzForPrimary
-  // Assignment_/maxDzSigForPrimaryAssignment_ window decides pass/fail --
-  // i.e. these reflect the raw measurement regardless of the PV/PU
-  // classification outcome, unlike the "dz" local variable (only updated
-  // when the window passes). runnerUpDzSig is the SECOND-best vertex's
-  // significance, so (runnerUpDzSig - dzSigToPV) is a "how close was this
-  // call" margin -- e.g. to test whether a candidate landing in the PU
-  // tier was a genuine, unambiguous match to a pileup vertex or a close
-  // call against the leading vertex. NaN when useImprovedVertexAssociation_
-  // is off, the candidate is neutral, or fewer than 2 vertices exist.
+  // Results of the dz scan of the improved vertex association (NaN for neutrals, without the improved
+  // association, or without a usable dz uncertainty), independent of whether the dz window is passed:
+  // dz and dz significance to the nearest vertex, dz significance to the second-nearest vertex and to vertex 0.
+  // dzSigToVertex0 - dzSigToPV tells how close the call against the leading vertex was (used by the PUPPI
+  // rescue of candidates associated to a pileup vertex).
   produces<edm::ValueMap<float>>("dzToPV");
   produces<edm::ValueMap<float>>("dzSigToPV");
   produces<edm::ValueMap<float>>("runnerUpDzSig");
+  produces<edm::ValueMap<float>>("dzSigToVertex0");
 }
 
 void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSetup) {
@@ -167,10 +160,10 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   std::vector<float> dzToPVVector;
   std::vector<float> dzSigToPVVector;
   std::vector<float> runnerUpDzSigVector;
+  std::vector<float> dzSigToVertex0Vector;
 
   for (unsigned int ic = 0, nc = particles.size(); ic < nc; ++ic) {
-	  const auto& particle = particles[ic];
-  //for (const auto& particle : particles) {
+    const auto& particle = particles[ic];
     // CHS drop decision is made further down, AFTER vtxIdx is finalized (see
     // the "if (useCHS_ && vtxIdx > 0) continue;" below) -- it must use the
     // SAME vtxIdx the improved/track-matched vertex association computes,
@@ -282,6 +275,10 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     }
     constexpr float kTrackMatchMaxMetric = 0.01f;
     bool hasConfidentTrackMatch = (matchedTrackIdx >= 0 && matchedTrackMetric < kTrackMatchMaxMetric);
+    // mark the track as used right away, also for candidates dropped by CHS below, so that CHS and non-CHS
+    // instances match the same tracks to the same candidates
+    if (hasConfidentTrackMatch)
+      trackUsed[matchedTrackIdx] = true;
 
     int vtxIdx = particle.vertex();
     // Neutral candidates carry online index 0 by convention (no vertex
@@ -298,119 +295,67 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     float dzToPVOut = std::numeric_limits<float>::quiet_NaN();
     float dzSigToPVOut = std::numeric_limits<float>::quiet_NaN();
     float runnerUpDzSigOut = std::numeric_limits<float>::quiet_NaN();
+    float dzSigToVertex0Out = std::numeric_limits<float>::quiet_NaN();
 
     if (useImprovedVertexAssociation_ && charge != 0 && trkPt > 0 && !vertices.empty()) {
-      // particle.vertex() is essentially unusable for charged candidates: at HLT
-      // (HLTScoutingPFProducer.cc) it comes from a 100-micron 3D-position match
-      // between the PF candidate's *stored* vertex point and the scouting vertex
-      // positions. For charged candidates that stored point is the track's helix
-      // reference point near the beamline (set in PFAlgo.cc), which essentially
-      // never coincides with a reconstructed vertex position -- so the large
-      // majority of charged candidates end up with vertex()<0 ("unassociated")
-      // regardless of their true origin, not because of any real dz-based
-      // incompatibility with the leading vertex. particle.dz()/dzsig(), by
-      // contrast, ARE a genuine trk->dz() against vertex 0 (see
-      // HLTScoutingPFProducer.cc), so redo a proper nearest-vertex-in-dz search
-      // here instead of trusting vertex().
-      if (useTrackMatchedVertexAssociation_ && hasConfidentTrackMatch) {
-        // tracks[matchedTrackIdx] is a full reco::Track (pat::makeRecoTrack,
-        // built by Run3ScoutingTrackToRecoTrackProducer from the same
-        // underlying track, with its own reference point/momentum/
-        // covariance), so .dz(Point)/.dxy(Point) give a genuine per-vertex
-        // impact parameter honoring the vertex's x/y position too, not just
-        // its z -- unlike the linear z-shift approximation below, and the
-        // same calculation offline PrimaryVertexAssignment-style code
-        // performs, just reusing the persisted track covariance for the
-        // error rather than a fresh refit.
-        const auto& matchedTrack = tracks[matchedTrackIdx];
-        double trackDzError = matchedTrack.dzError();
-        if (trackDzError > 0.0 && std::isfinite(trackDzError)) {
-          double bestDist = std::numeric_limits<double>::max();
-          double secondBestDist = std::numeric_limits<double>::max();
-          int bestVtx = -1;
-          double bestDz = 0.0;
-          double bestDzE = 0.0;
-          for (size_t iv = 0; iv < vertices.size(); ++iv) {
-            double dzI = matchedTrack.dz(vertices[iv].position());
-            double dzE = std::hypot(trackDzError, static_cast<double>(vertices[iv].zError()));
-            double dist = (dzI / dzE) * (dzI / dzE);
-            if (dist < bestDist) {
-              secondBestDist = bestDist;
-              bestDist = dist;
-              bestVtx = static_cast<int>(iv);
-              bestDz = dzI;
-              bestDzE = dzE;
-            } else if (dist < secondBestDist) {
-              secondBestDist = dist;
-            }
+      // particle.vertex() is unreliable for charged candidates: at HLT it comes from a position match of the
+      // candidate's reference point to the vertices, which mostly fails. particle.dz()/dzsig() are the track dz
+      // to the online vertex 0. So associate to the vertex nearest in dz significance (with the dz/dzSig window
+      // of CommonTools/RecoAlgos/PrimaryVertexAssignment), computing the dz to each vertex from the matched
+      // reco::Track if there is one (and useTrackMatchedVertexAssociation), else by shifting the stored dz by
+      // the z difference between the vertices.
+      const bool useTrack = useTrackMatchedVertexAssociation_ && hasConfidentTrackMatch;
+      const reco::Track* matchedTrack = useTrack ? &tracks[matchedTrackIdx] : nullptr;
+      const float dzSig0 = particle.dzsig();
+      const double dzError = useTrack ? matchedTrack->dzError()
+                                      : (dzSig0 != 0.f ? std::abs(static_cast<double>(dz) / dzSig0) : 0.0);
+      if (dzError > 0.0 && std::isfinite(dzError)) {
+        double bestDist = std::numeric_limits<double>::max();
+        double secondBestDist = std::numeric_limits<double>::max();
+        int bestVtx = -1;
+        double bestDz = 0.0;
+        double bestDzE = 0.0;
+        for (size_t iv = 0; iv < vertices.size(); ++iv) {
+          const auto& vtxPosition = vertices[iv].position();
+          const double dzI = useTrack ? matchedTrack->dz(vtxPosition)
+                                      : static_cast<double>(dz) - (vtxPosition.z() - dzReferenceZ);
+          const double dzE = std::hypot(dzError, static_cast<double>(vertices[iv].zError()));
+          const double dist = (dzI / dzE) * (dzI / dzE);
+          if (iv == 0)
+            dzSigToVertex0Out = static_cast<float>(std::sqrt(dist));
+          if (dist < bestDist) {
+            secondBestDist = bestDist;
+            bestDist = dist;
+            bestVtx = static_cast<int>(iv);
+            bestDz = dzI;
+            bestDzE = dzE;
+          } else if (dist < secondBestDist) {
+            secondBestDist = dist;
           }
-          if (bestVtx >= 0) {
-            dzToPVOut = static_cast<float>(bestDz);
-            dzSigToPVOut = static_cast<float>(std::sqrt(bestDist));
-          }
-          if (secondBestDist < std::numeric_limits<double>::max()) {
-            runnerUpDzSigOut = static_cast<float>(std::sqrt(secondBestDist));
-          }
-          if (bestVtx >= 0 && std::abs(bestDz) < maxDzForPrimaryAssignment_ &&
-              std::abs(bestDz) / bestDzE < maxDzSigForPrimaryAssignment_) {
-            vtxIdx = bestVtx;
-            dz = static_cast<float>(bestDz);
-            dxy = static_cast<float>(matchedTrack.dxy(vertices[bestVtx].position()));
-            ipRelativeToAssignedVertex = true;
-          } else {
-            vtxIdx = -1;
-          }
+        }
+        if (bestVtx >= 0) {
+          dzToPVOut = static_cast<float>(bestDz);
+          dzSigToPVOut = static_cast<float>(std::sqrt(bestDist));
+        }
+        if (secondBestDist < std::numeric_limits<double>::max())
+          runnerUpDzSigOut = static_cast<float>(std::sqrt(secondBestDist));
+        if (bestVtx >= 0 && std::abs(bestDz) < maxDzForPrimaryAssignment_ &&
+            std::abs(bestDz) / bestDzE < maxDzSigForPrimaryAssignment_) {
+          vtxIdx = bestVtx;
+          dz = static_cast<float>(bestDz);
+          if (useTrack)
+            dxy = static_cast<float>(matchedTrack->dxy(vertices[bestVtx].position()));
+          ipRelativeToAssignedVertex = true;
         } else {
           vtxIdx = -1;
         }
       } else {
-        // Fallback used whenever useTrackMatchedVertexAssociation_ is off, or
-        // no confident track match was found for this particle: approximate
-        // dz to a vertex other than 0 the same way pat::PackedCandidate::
-        // dz(ipv) itself approximates dz to a vertex it wasn't packed
-        // against -- shifting by the Delta_z between vertex positions --
-        // mirroring CommonTools/RecoAlgos/PrimaryVertexAssignment's dz+dzSig
-        // window test.
-        float dzSig0 = particle.dzsig();
-        double dzError0 = (dzSig0 != 0.f) ? std::abs(static_cast<double>(dz) / static_cast<double>(dzSig0)) : 0.0;
-        if (dzError0 > 0.0) {
-          double bestDist = std::numeric_limits<double>::max();
-          double secondBestDist = std::numeric_limits<double>::max();
-          int bestVtx = -1;
-          double bestDz = 0.0;
-          double bestDzE = 0.0;
-          for (size_t iv = 0; iv < vertices.size(); ++iv) {
-            double dzI = static_cast<double>(dz) - (vertices[iv].position().z() - dzReferenceZ);
-            double dzE = std::hypot(dzError0, static_cast<double>(vertices[iv].zError()));
-            double dist = (dzI / dzE) * (dzI / dzE);
-            if (dist < bestDist) {
-              secondBestDist = bestDist;
-              bestDist = dist;
-              bestVtx = static_cast<int>(iv);
-              bestDz = dzI;
-              bestDzE = dzE;
-            } else if (dist < secondBestDist) {
-              secondBestDist = dist;
-            }
-          }
-          if (bestVtx >= 0) {
-            dzToPVOut = static_cast<float>(bestDz);
-            dzSigToPVOut = static_cast<float>(std::sqrt(bestDist));
-          }
-          if (secondBestDist < std::numeric_limits<double>::max()) {
-            runnerUpDzSigOut = static_cast<float>(std::sqrt(secondBestDist));
-          }
-          if (bestVtx >= 0 && std::abs(bestDz) < maxDzForPrimaryAssignment_ &&
-              std::abs(bestDz) / bestDzE < maxDzSigForPrimaryAssignment_) {
-            vtxIdx = bestVtx;
-            dz = static_cast<float>(bestDz);
-            ipRelativeToAssignedVertex = true;
-          } else {
-            vtxIdx = -1;
-          }
-        }
+        vtxIdx = -1;  // no usable dz uncertainty
       }
     }
+    // an online vertex index without a vertex in "vertices" (e.g. an invalid vertex dropped in the conversion)
+    if (vtxIdx >= static_cast<int>(vertices.size()))
+      vtxIdx = -1;
 
     // CHS drop decision, using the FINAL vtxIdx (raw particle.vertex() when
     // useImprovedVertexAssociation_ is off -- unchanged behavior for existing
@@ -423,6 +368,7 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     dzToPVVector.push_back(dzToPVOut);
     dzSigToPVVector.push_back(dzSigToPVOut);
     runnerUpDzSigVector.push_back(runnerUpDzSigOut);
+    dzSigToVertex0Vector.push_back(dzSigToVertex0Out);
 
     reco::VertexRef::key_type pvKey = 0;
     if (vtxIdx >= 0 && static_cast<size_t>(vtxIdx) < vertices.size()) {
@@ -489,7 +435,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
         reco::TrackRef trackRef(trackHandle, matchedTrackIdx);
         pfCand.setTrackRef(trackRef);
         cand.setTrackProperties(tracks[matchedTrackIdx], covarianceSchema_, covarianceVersion_);
-        trackUsed[matchedTrackIdx] = true;
       }
 
       if (pfCand.trackRef().isNonnull() && pfCand.trackRef().id() == trackHandle.id()) {
@@ -558,6 +503,12 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   filler_runnerUpDzSig.insert(pfHandle, runnerUpDzSigVector.begin(), runnerUpDzSigVector.end());
   filler_runnerUpDzSig.fill();
   iEvent.put(std::move(runnerUpDzSig_VM), "runnerUpDzSig");
+
+  auto dzSigToVertex0_VM = std::make_unique<edm::ValueMap<float>>();
+  edm::ValueMap<float>::Filler filler_dzSigToVertex0(*dzSigToVertex0_VM);
+  filler_dzSigToVertex0.insert(pfHandle, dzSigToVertex0Vector.begin(), dzSigToVertex0Vector.end());
+  filler_dzSigToVertex0.fill();
+  iEvent.put(std::move(dzSigToVertex0_VM), "dzSigToVertex0");
 }
 
 void Run3ScoutingParticleToPackedCandidateProducer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
