@@ -46,11 +46,11 @@ namespace {
   };
 
   int jetFlavourCategory(const pat::Jet& jet,
-                          const std::vector<reco::GenParticle>& gToBB,
-                          const std::vector<reco::GenParticle>& gToCC,
-                          const std::vector<reco::GenParticle>& neutrinosLepB,
-                          const std::vector<reco::GenParticle>& neutrinosLepB_C,
-                          bool usePhysForLightAndUndefined) {
+                         const std::vector<reco::GenParticle>& gToBB,
+                         const std::vector<reco::GenParticle>& gToCC,
+                         const std::vector<reco::GenParticle>& neutrinosLepB,
+                         const std::vector<reco::GenParticle>& neutrinosLepB_C,
+                         bool usePhysForLightAndUndefined) {
     int hflav = std::abs(jet.hadronFlavour());
     int pflav = std::abs(jet.partonFlavour());
     int physflav = 0;
@@ -129,8 +129,7 @@ class ScoutingJetFlavourCategoryProducer : public edm::stream::EDProducer<> {
 public:
   explicit ScoutingJetFlavourCategoryProducer(const edm::ParameterSet& iConfig)
       : jetsToken_(consumes<edm::View<pat::Jet>>(iConfig.getParameter<edm::InputTag>("jets"))),
-        genParticlesToken_(
-            consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))),
+        genParticlesToken_(consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))),
         usePhysForLightAndUndefined_(iConfig.getParameter<bool>("usePhysForLightAndUndefined")) {
     produces<edm::ValueMap<int>>();
   }
@@ -140,8 +139,8 @@ public:
     desc.add<edm::InputTag>("jets")->setComment(
         "input pat::Jet collection; must have hadronFlavour/partonFlavour/jetFlavourInfo/genJet/genParton "
         "available");
-    desc.add<edm::InputTag>("genParticles")->setComment(
-        "prunedGenParticles-like collection used to build the gluon-splitting and leptonic-B categories");
+    desc.add<edm::InputTag>("genParticles")
+        ->setComment("prunedGenParticles-like collection used to build the gluon-splitting and leptonic-B categories");
     desc.add<bool>("usePhysForLightAndUndefined", false)
         ->setComment("fall back to the matched parton pdgId for light/gluon/undefined jets");
     descriptions.add("scoutingJetFlavourCategoryProducer", desc);

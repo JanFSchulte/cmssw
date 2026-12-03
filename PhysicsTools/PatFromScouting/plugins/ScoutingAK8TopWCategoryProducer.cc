@@ -87,7 +87,8 @@ namespace {
     const reco::Candidate* b;
   };
 
-  int categorize(const reco::Jet& jet, const std::vector<TopWB>& topHadronicWs,
+  int categorize(const reco::Jet& jet,
+                 const std::vector<TopWB>& topHadronicWs,
                  const std::vector<std::pair<const reco::Candidate*, const reco::Candidate*>>& standaloneHadronicWs,
                  const std::vector<std::pair<const reco::Candidate*, const reco::Candidate*>>& hadronicZs) {
     for (const auto& t : topHadronicWs) {
@@ -115,8 +116,7 @@ class ScoutingAK8TopWCategoryProducer : public edm::stream::EDProducer<> {
 public:
   explicit ScoutingAK8TopWCategoryProducer(const edm::ParameterSet& iConfig)
       : jetsToken_(consumes<edm::View<reco::Jet>>(iConfig.getParameter<edm::InputTag>("jets"))),
-        genParticlesToken_(
-            consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))),
+        genParticlesToken_(consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))),
         applyTopWMerging_(iConfig.getParameter<bool>("applyTopWMerging")) {
     produces<edm::ValueMap<int>>();
   }
@@ -124,7 +124,8 @@ public:
   static void fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
     edm::ParameterSetDescription desc;
     desc.add<edm::InputTag>("jets")->setComment("input AK8 jet collection (any reco::Jet-derived collection)");
-    desc.add<edm::InputTag>("genParticles")->setComment("prunedGenParticles-like collection with the full top/W decay chain");
+    desc.add<edm::InputTag>("genParticles")
+        ->setComment("prunedGenParticles-like collection with the full top/W decay chain");
     desc.add<bool>("applyTopWMerging", true)
         ->setComment(
             "set to False for processes with no relevant top/W/Z truth chain (pure multijet QCD); every jet is "

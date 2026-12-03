@@ -107,8 +107,8 @@ ScoutingPrimaryVertexSorter::ScoutingPrimaryVertexSorter(const edm::ParameterSet
   else if (algo == "online")
     algo_ = Algo::Online;
   else
-    throw cms::Exception("Configuration") << "ScoutingPrimaryVertexSorter: unknown algo '" << algo
-                                          << "' (trackJets, sumPt2, online)";
+    throw cms::Exception("Configuration")
+        << "ScoutingPrimaryVertexSorter: unknown algo '" << algo << "' (trackJets, sumPt2, online)";
 
   produces<reco::VertexCollection>();
   // originalIndex[i] = online index of the vertex now at position i
@@ -236,7 +236,8 @@ void ScoutingPrimaryVertexSorter::produce(edm::Event& iEvent, const edm::EventSe
           bestDzE = dzE;
         }
       }
-      if (bestVtx < 0 || std::abs(bestDz) >= maxDzForAssignment_ || std::abs(bestDz) / bestDzE >= maxDzSigForAssignment_)
+      if (bestVtx < 0 || std::abs(bestDz) >= maxDzForAssignment_ ||
+          std::abs(bestDz) / bestDzE >= maxDzSigForAssignment_)
         continue;
 
       float scale = 1.f;
@@ -253,8 +254,8 @@ void ScoutingPrimaryVertexSorter::produce(edm::Event& iEvent, const edm::EventSe
       const float eta = particle.eta();
       const float phi = particle.phi();
       const float px = pt * std::cos(phi), py = pt * std::sin(phi), pz = pt * std::sinh(eta);
-      perVertex[bestVtx].push_back({math::XYZTLorentzVector(px, py, pz, std::sqrt(px * px + py * py + pz * pz)),
-                                    absId == 11 || absId == 13});
+      perVertex[bestVtx].push_back(
+          {math::XYZTLorentzVector(px, py, pz, std::sqrt(px * px + py * py + pz * pz)), absId == 11 || absId == 13});
     }
   }
 
@@ -290,7 +291,8 @@ void ScoutingPrimaryVertexSorter::fillDescriptions(edm::ConfigurationDescription
       ->setComment("Scouting vertices in ONLINE order (particle.dz() is measured against its vertex 0)");
   desc.add<edm::InputTag>("tracks", edm::InputTag("scoutingTracks"))
       ->setComment("reco::Tracks for the track-matched dz and the (pt - ptError)/pt scaling");
-  desc.add<std::string>("algo", "trackJets")->setComment("trackJets (offline PrimaryVertexSorting score), sumPt2, online");
+  desc.add<std::string>("algo", "trackJets")
+      ->setComment("trackJets (offline PrimaryVertexSorting score), sumPt2, online");
   desc.add<double>("maxDzForAssignment", 0.1)->setComment("cm, same window as the candidate producer's dz scan");
   desc.add<double>("maxDzSigForAssignment", 5.0);
   desc.add<bool>("useMet", true)->setComment("trackJets only: add (track MET - 2 sqrt(sumEt))^2 when positive");

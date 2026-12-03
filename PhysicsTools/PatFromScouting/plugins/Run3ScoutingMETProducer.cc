@@ -109,11 +109,12 @@ void Run3ScoutingMETProducer::fillDescriptions(edm::ConfigurationDescriptions& d
   desc.add<edm::InputTag>("metPt", edm::InputTag("hltScoutingPFPacker", "pfMetPt"));
   desc.add<edm::InputTag>("metPhi", edm::InputTag("hltScoutingPFPacker", "pfMetPhi"));
   desc.add<edm::InputTag>("genMET", edm::InputTag(""))
-      ->setComment("Optional reco::GenMETCollection to embed via pat::MET::setGenMET(), for "
-                   "NanoAOD's standard GenMET table (PhysicsTools/NanoAOD/python/met_cff.py's "
-                   "metMCTable, which reads pat::MET::genMET()). Empty (default) skips this "
-                   "entirely -- MC-only, and no genMET production chain exists upstream for this "
-                   "HLT-scouting-derived MET, unlike a standard offline MiniAOD's slimmedMETs.");
+      ->setComment(
+          "Optional reco::GenMETCollection to embed via pat::MET::setGenMET(), for "
+          "NanoAOD's standard GenMET table (PhysicsTools/NanoAOD/python/met_cff.py's "
+          "metMCTable, which reads pat::MET::genMET()). Empty (default) skips this "
+          "entirely -- MC-only, and no genMET production chain exists upstream for this "
+          "HLT-scouting-derived MET, unlike a standard offline MiniAOD's slimmedMETs.");
   descriptions.addWithDefaultLabel(desc);
 }
 

@@ -176,8 +176,6 @@ UnifiedParticleTransformerAK4TagInfoProducer::UnifiedParticleTransformerAK4TagIn
     quality_map_token_ = consumes<edm::ValueMap<int>>(quality_tag);
   }
 
-
-
   const auto& unsubjet_map_tag = iConfig.getParameter<edm::InputTag>("unsubjet_map");
   if (!unsubjet_map_tag.label().empty()) {
     unsubjet_map_token_ = consumes<JetMatchMap>(unsubjet_map_tag);
@@ -195,8 +193,9 @@ void UnifiedParticleTransformerAK4TagInfoProducer::fillDescriptions(edm::Configu
   desc.add<bool>("sort_cand_by_pt", false);
   desc.add<bool>("fix_lt_sorting", true);
   desc.add<unsigned int>("max_lost_tracks", 5)
-      ->setComment("Maximum number of lost tracks per jet for which features are filled; should match the "
-                   "lost-track input length of the model (5 for the offline UParT, 8 for the scouting UParT)");
+      ->setComment(
+          "Maximum number of lost tracks per jet for which features are filled; should match the "
+          "lost-track input length of the model (5 for the offline UParT, 8 for the scouting UParT)");
   desc.add<edm::InputTag>("vertices", edm::InputTag("offlinePrimaryVertices"));
   desc.add<edm::InputTag>("losttracks", edm::InputTag("lostTracks"));
   desc.add<edm::InputTag>("puppi_value_map", edm::InputTag("puppi"));
@@ -221,7 +220,6 @@ void UnifiedParticleTransformerAK4TagInfoProducer::fillDescriptions(edm::Configu
 }
 
 void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSetup) {
-
   auto output_tag_infos = std::make_unique<UnifiedParticleTransformerAK4TagInfoCollection>();
   edm::Handle<edm::View<reco::Jet>> jets;
   iEvent.getByToken(jet_token_, jets);
@@ -239,8 +237,8 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
   }
 
   edm::Handle<edm::View<reco::Candidate>> LTs;
-  if (use_losttracks_){
-      iEvent.getByToken(lt_token_, LTs);
+  if (use_losttracks_) {
+    iEvent.getByToken(lt_token_, LTs);
   }
   // reference to primary vertex
   const auto& pv = vtxs->at(0);
@@ -270,7 +268,6 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
   if (use_jet_corr_factors_) {
     iEvent.getByToken(jet_corr_factors_token_, jet_corr_factors);
   }
-
 
   edm::ESHandle<TransientTrackBuilder> track_builder = iSetup.getHandle(track_builder_token_);
 
@@ -335,89 +332,88 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
       std::vector<reco::CandidatePtr> ltPtrs;
 
       //Adding the lost tracks associated with the jets
-      if (use_losttracks_){
-	      for (size_t i = 0; i < LTs->size(); ++i) {
-		auto cand = LTs->ptrAt(i);
-		if ((reco::deltaR(*cand, jet) < 0.2)) {
-		  const auto* PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*cand));
-		  if (PackedCandidate_) {
-		    if (PackedCandidate_->pt() < 1.0)
-		      continue;
-		    auto& trackinfo = lt_trackinfos.emplace(i, track_builder).first->second;
-		    trackinfo.buildTrackInfo(PackedCandidate_, jet_dir, jet_ref_track_dir, pv);
+      if (use_losttracks_) {
+        for (size_t i = 0; i < LTs->size(); ++i) {
+          auto cand = LTs->ptrAt(i);
+          if ((reco::deltaR(*cand, jet) < 0.2)) {
+            const auto* PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*cand));
+            if (PackedCandidate_) {
+              if (PackedCandidate_->pt() < 1.0)
+                continue;
+              auto& trackinfo = lt_trackinfos.emplace(i, track_builder).first->second;
+              trackinfo.buildTrackInfo(PackedCandidate_, jet_dir, jet_ref_track_dir, pv);
 
-		    if (sort_cand_by_pt_)
-		      lt_sorted.emplace_back(i,
-					     PackedCandidate_->pt() / jet.pt(),
-					     trackinfo.getTrackSip2dSig(),
-					     -btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_));
-		    else
-		      lt_sorted.emplace_back(i,
-					     trackinfo.getTrackSip2dSig(),
-					     -btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_),
-					     PackedCandidate_->pt() / jet.pt());
+              if (sort_cand_by_pt_)
+                lt_sorted.emplace_back(i,
+                                       PackedCandidate_->pt() / jet.pt(),
+                                       trackinfo.getTrackSip2dSig(),
+                                       -btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_));
+              else
+                lt_sorted.emplace_back(i,
+                                       trackinfo.getTrackSip2dSig(),
+                                       -btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_),
+                                       PackedCandidate_->pt() / jet.pt());
 
-		    ltPtrs.push_back(cand);
-		  }
-		}
-	      }
-	      
+              ltPtrs.push_back(cand);
+            }
+          }
+        }
 
-	      // sort lt collection
-	      std::sort(lt_sorted.begin(), lt_sorted.end(), btagbtvdeep::SortingClass<std::size_t>::compareByABCInv);
-	      int n_ltcand_ = std::min(lt_sorted.size(), static_cast<std::size_t>(max_lost_tracks_));
+        // sort lt collection
+        std::sort(lt_sorted.begin(), lt_sorted.end(), btagbtvdeep::SortingClass<std::size_t>::compareByABCInv);
+        int n_ltcand_ = std::min(lt_sorted.size(), static_cast<std::size_t>(max_lost_tracks_));
 
-	      std::vector<size_t> lt_sortedindices;
-	      lt_sortedindices = btagbtvdeep::invertSortingVector(lt_sorted);
+        std::vector<size_t> lt_sortedindices;
+        lt_sortedindices = btagbtvdeep::invertSortingVector(lt_sorted);
 
-	      // set right size to vectors
-	      features.lt_features.clear();
-	      features.lt_features.resize(lt_sorted.size());
+        // set right size to vectors
+        features.lt_features.clear();
+        features.lt_features.resize(lt_sorted.size());
 
-	      for (unsigned int i = 0; i < (unsigned int)n_ltcand_; i++) {
-		//auto cand = LTs->ptrAt(i);
-		//const auto *PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*cand));
-		const auto* PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*ltPtrs.at(i)));
-		if (!PackedCandidate_)
-		  continue;
-		if (PackedCandidate_->pt() < min_candidate_pt_)
-		  continue;
+        for (unsigned int i = 0; i < (unsigned int)n_ltcand_; i++) {
+          //auto cand = LTs->ptrAt(i);
+          //const auto *PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*cand));
+          const auto* PackedCandidate_ = dynamic_cast<const pat::PackedCandidate*>(&(*ltPtrs.at(i)));
+          if (!PackedCandidate_)
+            continue;
+          if (PackedCandidate_->pt() < min_candidate_pt_)
+            continue;
 
-		if (PackedCandidate_->charge() != 0) {
-		  //auto reco_cand = dynamic_cast<const reco::PFCandidate*>(cand);
-		  float puppiw = PackedCandidate_->puppiWeight();
+          if (PackedCandidate_->charge() != 0) {
+            //auto reco_cand = dynamic_cast<const reco::PFCandidate*>(cand);
+            float puppiw = PackedCandidate_->puppiWeight();
 
-		  float drminpfcandsv = btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_);
-		  float distminpfcandsv = 0;
+            float drminpfcandsv = btagbtvdeep::mindrsvpfcand(svs_unsorted, PackedCandidate_);
+            float distminpfcandsv = 0;
 
-		  size_t entry = lt_sortedindices.at(fix_lt_sorting_ ? lt_sorted[i].get() : i);
-		  // get cached track info
-		  auto& trackinfo = lt_trackinfos.emplace(i, track_builder).first->second;
-		  trackinfo.buildTrackInfo(PackedCandidate_, jet_dir, jet_ref_track_dir, pv);
-		  // get_ref to vector element
-		  auto& lt_features = features.lt_features.at(entry);
+            size_t entry = lt_sortedindices.at(fix_lt_sorting_ ? lt_sorted[i].get() : i);
+            // get cached track info
+            auto& trackinfo = lt_trackinfos.emplace(i, track_builder).first->second;
+            trackinfo.buildTrackInfo(PackedCandidate_, jet_dir, jet_ref_track_dir, pv);
+            // get_ref to vector element
+            auto& lt_features = features.lt_features.at(entry);
 
-		  if (PackedCandidate_) {
-		    if (PackedCandidate_->hasTrackDetails()) {
-		      const reco::Track& PseudoTrack = PackedCandidate_->pseudoTrack();
-		      reco::TransientTrack transientTrack;
-		      transientTrack = track_builder->build(PseudoTrack);
-		      distminpfcandsv = btagbtvdeep::mindistsvpfcand(svs_unsorted, transientTrack);
-		    }
+            if (PackedCandidate_) {
+              if (PackedCandidate_->hasTrackDetails()) {
+                const reco::Track& PseudoTrack = PackedCandidate_->pseudoTrack();
+                reco::TransientTrack transientTrack;
+                transientTrack = track_builder->build(PseudoTrack);
+                distminpfcandsv = btagbtvdeep::mindistsvpfcand(svs_unsorted, transientTrack);
+              }
 
-		    btagbtvdeep::packedCandidateToFeatures(PackedCandidate_,
-							   jet,
-							   trackinfo,
-							   is_weighted_jet_,
-							   drminpfcandsv,
-							   static_cast<float>(jet_radius_),
-							   puppiw,
-							   lt_features,
-							   flip_,
-							   distminpfcandsv);
-		  }
-		}
-	      }
+              btagbtvdeep::packedCandidateToFeatures(PackedCandidate_,
+                                                     jet,
+                                                     trackinfo,
+                                                     is_weighted_jet_,
+                                                     drminpfcandsv,
+                                                     static_cast<float>(jet_radius_),
+                                                     puppiw,
+                                                     lt_features,
+                                                     flip_,
+                                                     distminpfcandsv);
+            }
+          }
+        }
       }
       // fill collection, from DeepTNtuples plus some styling
       for (unsigned int i = 0; i < unsubJet.numberOfDaughters(); i++) {

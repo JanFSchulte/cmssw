@@ -332,10 +332,9 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::ChargedCandidateFeatures& c_pf_features,
-                                  ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kChargedCandidates) {
-
       inputs.push_back(c_pf_features.btagPf_trackEtaRel);
       inputs.push_back(c_pf_features.btagPf_trackPtRel);
       inputs.push_back(c_pf_features.btagPf_trackPPar);
@@ -372,9 +371,8 @@ namespace btagbtvdeep {
     return inputs;
   }
 
-
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::NeutralCandidateFeatures& n_pf_features,
-                                  ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kNeutralCandidates) {
       inputs.push_back(n_pf_features.pt);
@@ -399,10 +397,9 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::SecondaryVertexFeatures& sv_features,
-                                  ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kVertices) {
-
       inputs.push_back(sv_features.pt);
       inputs.push_back(sv_features.deltaR);
       inputs.push_back(sv_features.mass);
@@ -430,7 +427,8 @@ namespace btagbtvdeep {
     return inputs;
   }
 
-  std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::LostTracksFeatures& lt_features, ScoutingUparT::InputFeatures ifeature) {
+  std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::LostTracksFeatures& lt_features,
+                                          ScoutingUparT::InputFeatures ifeature) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kLostTracks) {
       inputs.push_back(lt_features.btagPf_trackEtaRel);
@@ -459,7 +457,6 @@ namespace btagbtvdeep {
       inputs.push_back(lt_features.py);
       inputs.push_back(lt_features.pz);
       inputs.push_back(lt_features.e);
-     
     }
     return inputs;
   }

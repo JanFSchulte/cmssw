@@ -145,7 +145,8 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
       dlenSig.push_back(dl.significance());
 
       double ddx = PV0.x() - sv.vx(), ddy = PV0.y() - sv.vy(), ddz = PV0.z() - sv.vz();
-      double pdotv = (ddx * sv.px() + ddy * sv.py() + ddz * sv.pz()) / sv.p() / std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+      double pdotv =
+          (ddx * sv.px() + ddy * sv.py() + ddz * sv.pz()) / sv.p() / std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
       pAngle.push_back(std::acos(pdotv));
       Measurement1D d2d = vdistXY.distance(PV0, svState);
       dxy.push_back(d2d.value());
@@ -196,18 +197,22 @@ void ScoutingCandidateSVAssociationProducer::fillDescriptions(edm::Configuration
   edm::ParameterSetDescription desc;
   desc.add<edm::InputTag>("candidates")->setComment("Candidates the svIdx ValueMap is keyed to.");
   desc.add<edm::InputTag>("svDaughterCandidates", edm::InputTag(""))
-      ->setComment("Candidates the SV daughters point to (the \"tracks\" input of the SV reconstruction), if "
-                   "different from \"candidates\"; must be index-aligned with \"candidates\". Empty: same as "
-                   "\"candidates\".");
+      ->setComment(
+          "Candidates the SV daughters point to (the \"tracks\" input of the SV reconstruction), if "
+          "different from \"candidates\"; must be index-aligned with \"candidates\". Empty: same as "
+          "\"candidates\".");
   desc.add<edm::InputTag>("secondaryVertices")
-      ->setComment("The un-slimmed candidate-based SV collection, e.g. inclusiveCandidateSecondaryVertices "
-                   "(reco::VertexCompositePtrCandidate, daughters are CandidatePtrs into \"candidates\" "
-                   "directly) -- NOT the PAT-slimmed slimmedCandidateSecondaryVertices, whose daughters get "
-                   "remapped to lostTracks/packedCandidates by PATSecondaryVertexSlimmer.");
+      ->setComment(
+          "The un-slimmed candidate-based SV collection, e.g. inclusiveCandidateSecondaryVertices "
+          "(reco::VertexCompositePtrCandidate, daughters are CandidatePtrs into \"candidates\" "
+          "directly) -- NOT the PAT-slimmed slimmedCandidateSecondaryVertices, whose daughters get "
+          "remapped to lostTracks/packedCandidates by PATSecondaryVertexSlimmer.");
   desc.add<edm::InputTag>("primaryVertices")->setComment("offlineSlimmedPrimaryVertices -- dlen/dlenSig reference.");
   desc.add<double>("dlenMin", 0.0)->setComment("Minimum 3D decay length (cm) for an SV to count as \"good\".");
-  desc.add<double>("dlenSigMin", 3.0)->setComment("Minimum 3D decay length significance for an SV to count as \"good\" "
-                                                   "(same default as PhysicsTools.NanoAOD.vertices_cff's svCandidateTable).");
+  desc.add<double>("dlenSigMin", 3.0)
+      ->setComment(
+          "Minimum 3D decay length significance for an SV to count as \"good\" "
+          "(same default as PhysicsTools.NanoAOD.vertices_cff's svCandidateTable).");
   descriptions.addWithDefaultLabel(desc);
 }
 

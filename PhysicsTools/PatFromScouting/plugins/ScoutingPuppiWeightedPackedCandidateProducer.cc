@@ -97,8 +97,8 @@ ScoutingPuppiWeightedPackedCandidateProducer::ScoutingPuppiWeightedPackedCandida
       tracksToken_(consumes<reco::TrackCollection>(iConfig.getParameter<edm::InputTag>("tracks"))),
       puppiWeightCandidatesToken_(
           consumes<reco::PFCandidateCollection>(iConfig.getParameter<edm::InputTag>("puppiWeightCandidates"))),
-      puppiWeightCandidatesOrigIdxToken_(consumes<edm::ValueMap<int>>(
-          iConfig.getParameter<edm::InputTag>("puppiWeightCandidatesOrigIdx"))),
+      puppiWeightCandidatesOrigIdxToken_(
+          consumes<edm::ValueMap<int>>(iConfig.getParameter<edm::InputTag>("puppiWeightCandidatesOrigIdx"))),
       puppiWeightsToken_(consumes<edm::ValueMap<float>>(iConfig.getParameter<edm::InputTag>("puppiWeights"))) {
   const auto& noLepTag = iConfig.getParameter<edm::InputTag>("puppiNoLepWeights");
   if (!noLepTag.label().empty())
@@ -108,8 +108,8 @@ ScoutingPuppiWeightedPackedCandidateProducer::ScoutingPuppiWeightedPackedCandida
 }
 
 void ScoutingPuppiWeightedPackedCandidateProducer::produce(edm::StreamID,
-                                                            edm::Event& iEvent,
-                                                            const edm::EventSetup&) const {
+                                                           edm::Event& iEvent,
+                                                           const edm::EventSetup&) const {
   edm::Handle<pat::PackedCandidateCollection> origCandsHandle;
   iEvent.getByToken(packedCandidatesToken_, origCandsHandle);
   const auto& origCands = *origCandsHandle;
@@ -166,8 +166,8 @@ void ScoutingPuppiWeightedPackedCandidateProducer::produce(edm::StreamID,
       // the file header). A miss here means the two InputTags were
       // configured inconsistently.
       throw cms::Exception("Configuration")
-          << "ScoutingPuppiWeightedPackedCandidateProducer: candidate with origIdx=" << origIdx
-          << " (index " << i << " in packedCandidates) has no match in puppiWeightCandidates -- "
+          << "ScoutingPuppiWeightedPackedCandidateProducer: candidate with origIdx=" << origIdx << " (index " << i
+          << " in packedCandidates) has no match in puppiWeightCandidates -- "
           << "puppiWeightCandidates must be built from a superset of packedCandidates' particles "
           << "(e.g. CHS=False), sharing the same input Run3ScoutingParticle collection.";
     }
@@ -207,8 +207,9 @@ void ScoutingPuppiWeightedPackedCandidateProducer::fillDescriptions(edm::Configu
   desc.add<edm::InputTag>("packedCandidates", edm::InputTag("packedPFCandidates"))
       ->setComment("pat::PackedCandidateCollection to clone and embed the PUPPI weight into");
   desc.add<edm::InputTag>("packedCandidatesAssociation", edm::InputTag("packedPFCandidates"))
-      ->setComment("edm::Association<pat::PackedCandidateCollection> from the same producer instance as "
-                   "packedCandidates, used to carry over the TrackRef-keyed half of the association");
+      ->setComment(
+          "edm::Association<pat::PackedCandidateCollection> from the same producer instance as "
+          "packedCandidates, used to carry over the TrackRef-keyed half of the association");
   desc.add<edm::InputTag>("recoCandidates", edm::InputTag("packedPFCandidates", "recoCands"))
       ->setComment("recoCands instance from the same producer instance as packedCandidates");
   desc.add<edm::InputTag>("recoCandidatesOrigIdx", edm::InputTag("packedPFCandidates", "origIdx"))
@@ -216,17 +217,19 @@ void ScoutingPuppiWeightedPackedCandidateProducer::fillDescriptions(edm::Configu
   desc.add<edm::InputTag>("tracks", edm::InputTag("scoutingTracks"))
       ->setComment("Track collection the association's TrackRef half is keyed against");
   desc.add<edm::InputTag>("puppiWeightCandidates", edm::InputTag("packedPFCandidates", "recoCands"))
-      ->setComment("recoCands product the PUPPI weight ValueMap is keyed to (may be a different producer "
-                   "instance than packedCandidates/recoCandidates, e.g. "
-                   "packedPFCandidatesTrackMatchedVtxAssoc:recoCands -- must be a superset of "
-                   "packedCandidates' particles, e.g. built with CHS=False)");
+      ->setComment(
+          "recoCands product the PUPPI weight ValueMap is keyed to (may be a different producer "
+          "instance than packedCandidates/recoCandidates, e.g. "
+          "packedPFCandidatesTrackMatchedVtxAssoc:recoCands -- must be a superset of "
+          "packedCandidates' particles, e.g. built with CHS=False)");
   desc.add<edm::InputTag>("puppiWeightCandidatesOrigIdx", edm::InputTag("packedPFCandidates", "origIdx"))
       ->setComment("origIdx ValueMap from the same producer instance as puppiWeightCandidates");
   desc.add<edm::InputTag>("puppiWeights", edm::InputTag("scoutingPuppi"))
       ->setComment("edm::ValueMap<float> PUPPI weight, keyed to puppiWeightCandidates");
   desc.add<edm::InputTag>("puppiNoLepWeights", edm::InputTag(""))
-      ->setComment("Optional edm::ValueMap<float> PUPPI weight without lepton protection (puppiNoLep), keyed to "
-                   "puppiWeightCandidates; if empty, puppiWeightNoLep is set to the puppiWeights value");
+      ->setComment(
+          "Optional edm::ValueMap<float> PUPPI weight without lepton protection (puppiNoLep), keyed to "
+          "puppiWeightCandidates; if empty, puppiWeightNoLep is set to the puppiWeights value");
   descriptions.addWithDefaultLabel(desc);
 }
 

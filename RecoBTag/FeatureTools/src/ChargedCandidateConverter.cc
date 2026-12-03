@@ -66,7 +66,6 @@ namespace btagbtvdeep {
     c_pf_features.dxysig = c_pf->bestTrack() ? catch_infs(c_pf->dxy() / c_pf->dxyError()) : 0;
     c_pf_features.dzsig = c_pf->bestTrack() ? catch_infs(c_pf->dz() / c_pf->dzError()) : 0;
 
-
     c_pf_features.pdgID = pdgIdToFeature(c_pf->pdgId(), c_pf->charge());
   }
 

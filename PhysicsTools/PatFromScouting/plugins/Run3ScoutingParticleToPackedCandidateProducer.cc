@@ -201,26 +201,26 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     const int outIdx = static_cast<int>(output->size());
 
     reco::PFCandidate::ParticleType particleType = reco::PFCandidate::ParticleType::X;
-    switch(std::abs(pdgId)) {
-      case 211: // charge hadron
+    switch (std::abs(pdgId)) {
+      case 211:  // charge hadron
         particleType = reco::PFCandidate::ParticleType::h;
         break;
-      case 11: // electron
+      case 11:  // electron
         particleType = reco::PFCandidate::ParticleType::e;
         break;
-      case 13: // muon
+      case 13:  // muon
         particleType = reco::PFCandidate::ParticleType::mu;
         break;
-      case 22: // gamma
+      case 22:  // gamma
         particleType = reco::PFCandidate::ParticleType::gamma;
         break;
-      case 130: // neutral hadron
+      case 130:  // neutral hadron
         particleType = reco::PFCandidate::ParticleType::h0;
         break;
-      case 1: // HF hadron
+      case 1:  // HF hadron
         particleType = reco::PFCandidate::ParticleType::h_HF;
         break;
-      case 2: // HF em
+      case 2:  // HF em
         particleType = reco::PFCandidate::ParticleType::egamma_HF;
         break;
       case 0:
@@ -228,8 +228,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
         particleType = reco::PFCandidate::ParticleType::X;
         break;
     }
-
-
 
     float pt = particle.pt();
     float eta = particle.eta();
@@ -253,8 +251,7 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     // approximating from particle.dz() by a z-only shift. The track-detail
     // embedding block further down reuses this same search result rather
     // than repeating it.
-    bool eligibleForTrackMatch =
-        (pdgId != 22 && pdgId != 130 && pdgId != 2 && pdgId != 1 && trkPt > 0);
+    bool eligibleForTrackMatch = (pdgId != 22 && pdgId != 130 && pdgId != 2 && pdgId != 1 && trkPt > 0);
     int matchedTrackIdx = -1;
     float matchedTrackMetric = 999.f;
     if (eligibleForTrackMatch) {
@@ -307,8 +304,8 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
       const bool useTrack = useTrackMatchedVertexAssociation_ && hasConfidentTrackMatch;
       const reco::Track* matchedTrack = useTrack ? &tracks[matchedTrackIdx] : nullptr;
       const float dzSig0 = particle.dzsig();
-      const double dzError = useTrack ? matchedTrack->dzError()
-                                      : (dzSig0 != 0.f ? std::abs(static_cast<double>(dz) / dzSig0) : 0.0);
+      const double dzError =
+          useTrack ? matchedTrack->dzError() : (dzSig0 != 0.f ? std::abs(static_cast<double>(dz) / dzSig0) : 0.0);
       if (dzError > 0.0 && std::isfinite(dzError)) {
         double bestDist = std::numeric_limits<double>::max();
         double secondBestDist = std::numeric_limits<double>::max();
@@ -317,8 +314,8 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
         double bestDzE = 0.0;
         for (size_t iv = 0; iv < vertices.size(); ++iv) {
           const auto& vtxPosition = vertices[iv].position();
-          const double dzI = useTrack ? matchedTrack->dz(vtxPosition)
-                                      : static_cast<double>(dz) - (vtxPosition.z() - dzReferenceZ);
+          const double dzI =
+              useTrack ? matchedTrack->dz(vtxPosition) : static_cast<double>(dz) - (vtxPosition.z() - dzReferenceZ);
           const double dzE = std::hypot(dzError, static_cast<double>(vertices[iv].zError()));
           const double dist = (dzI / dzE) * (dzI / dzE);
           if (iv == 0)
@@ -426,7 +423,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
       cand.setAssociationQuality(pat::PackedCandidate::NotReconstructedPrimary);
     }
 
-
     // Match charged candidates to reco::Tracks and embed track details.
     // Reuses the search already performed above (matchedTrackIdx/
     // matchedTrackMetric/hasConfidentTrackMatch), rather than repeating it.
@@ -438,9 +434,8 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
       }
 
       if (pfCand.trackRef().isNonnull() && pfCand.trackRef().id() == trackHandle.id()) {
-          mappingTk[pfCand.trackRef().key()] = outIdx;
+        mappingTk[pfCand.trackRef().key()] = outIdx;
       }
-
     }
 
     mapping.push_back(outIdx);
@@ -478,7 +473,7 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   edm::ValueMap<int>::Filler filler_vtx_ass(*vtx_ass_VM);
   filler_vtx_ass.insert(pfHandle, vtx_ass.begin(), vtx_ass.end());
   filler_vtx_ass.fill();
-  iEvent.put(std::move(vtx_ass_VM), "vtxass");  
+  iEvent.put(std::move(vtx_ass_VM), "vtxass");
 
   std::unique_ptr<CandToVertex> pfCandToOriginalVertexOutput(new CandToVertex(vertexRefProd));
   CandToVertex::Filler cand2VertexFiller(*pfCandToOriginalVertexOutput);

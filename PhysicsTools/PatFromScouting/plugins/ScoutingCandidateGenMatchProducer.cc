@@ -139,13 +139,15 @@ void ScoutingCandidateGenMatchProducer::fillDescriptions(edm::ConfigurationDescr
   desc.add<double>("maxRelPtDiffCharged", 0.5)
       ->setComment("Relative pT difference matching window for charged (track-based) candidates");
   desc.add<double>("maxDeltaRNeutral", 0.15)
-      ->setComment("Delta-R matching window for neutral (calorimeter-cluster-based) candidates -- "
-                   "looser than the charged window: HCAL segmentation alone is ~0.087x0.087 in eta-phi");
+      ->setComment(
+          "Delta-R matching window for neutral (calorimeter-cluster-based) candidates -- "
+          "looser than the charged window: HCAL segmentation alone is ~0.087x0.087 in eta-phi");
   desc.add<double>("maxRelPtDiffNeutral", 1.5)
-      ->setComment("Relative pT difference matching window for neutral (calorimeter-cluster-based) "
-                   "candidates -- looser than the charged window: calorimetric hadron energy response "
-                   "is nonlinear and can deviate well beyond the charged-candidate tolerance even for "
-                   "genuine hard-scatter particles");
+      ->setComment(
+          "Relative pT difference matching window for neutral (calorimeter-cluster-based) "
+          "candidates -- looser than the charged window: calorimetric hadron energy response "
+          "is nonlinear and can deviate well beyond the charged-candidate tolerance even for "
+          "genuine hard-scatter particles");
   descriptions.addWithDefaultLabel(desc);
 }
 
