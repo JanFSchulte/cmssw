@@ -116,7 +116,10 @@ class ScoutingAK8TopWCategoryProducer : public edm::stream::EDProducer<> {
 public:
   explicit ScoutingAK8TopWCategoryProducer(const edm::ParameterSet& iConfig)
       : jetsToken_(consumes<edm::View<reco::Jet>>(iConfig.getParameter<edm::InputTag>("jets"))),
-        genParticlesToken_(consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))),
+        genParticlesToken_(
+            iConfig.getParameter<bool>("applyTopWMerging")
+                ? consumes<reco::GenParticleCollection>(iConfig.getParameter<edm::InputTag>("genParticles"))
+                : edm::EDGetTokenT<reco::GenParticleCollection>()),
         applyTopWMerging_(iConfig.getParameter<bool>("applyTopWMerging")) {
     produces<edm::ValueMap<int>>();
   }

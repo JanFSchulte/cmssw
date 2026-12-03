@@ -133,9 +133,7 @@ def customiseForScoutingSecondaryCandidateVertices(process, pName):
     process.scoutingTransientTrackBuilderTask = cms.Task(process.TransientTrackBuilderESProducer)
 
     process.scoutingCandidateSecondaryVertexTask = cms.Task(process.inclusiveCandidateVertexFinder, process.candidateVertexMerger, process.candidateVertexArbitrator, process.inclusiveCandidateSecondaryVertices, process.slimmedCandidateSecondaryVertices)
-    #process.scoutingSecondaryVertexTask = cms.Task(process.inclusiveCandidateVertexFinder, process.candidateVertexMerger, process.candidateVertexArbitrator, process.inclusiveCandidateSecondaryVertices)
 
-    #process.scoutingToMiniAODTask.add(process.scoutingTransientTrackBuilderTask, process.scoutingSecondaryVertexTask)
 
     return process
 
@@ -435,17 +433,9 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
 
     from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
 
-    # jetPtMin lowered 20->5 (2026-08-14, v16 production; 10 was an intermediate offline-validated step): the offline
-    # PUPPI recompute+recluster tool showed the 20 GeV floor was hiding jets
-    # that PUPPI-suppression merely pushes to lower (but still real,
-    # reconstructable) pt rather than losing entirely -- see
-    # ScoutingPuppiCalibration/Calibration/analysis/results/
-    # scan_mitigation_point.py's --clustering-ptmin option and this session's
-    # writeup. Testing here too since plain jets aren't reweighted at all
-    # (this floor is a pure clustering-level cut, independent of PUPPI), to
-    # see whether the same "hidden migration" effect applies without
-    # PUPPI's weight collapse driving it -- see validate_new_setup_chunk.py /
-    # a dedicated plain/CHS ptmin=10 smoke test for the comparison.
+    # jetPtMin 5 instead of 20: jets whose pt PUPPI (or JEC) moves across 20 GeV are real jets and must not
+    # be lost at clustering level (studied with ScoutingPuppiCalibration's scan_mitigation_point.py,
+    # --clustering-ptmin); the plain and CHS jets use the same floor.
     process.recoScoutingPFJetRecluster = ak4PFJets.clone(
         src = ("packedPFCandidates", "recoCands", pName),
         jetPtMin = 5,
@@ -476,42 +466,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         src = cms.InputTag("scoutingPFJetReclusterTracksAssociatorAtVertex"),
     )
 
-    process.scoutingPFJetReclusterPrimaryVertexAssociation = cms.EDProducer("PFCandidatePrimaryVertexSorter",
-        assignment = cms.PSet(
-            DzCutForChargedFromPUVtxs = cms.double(0.2),
-            EtaMinUseDz = cms.double(-1.0),
-            NumOfPUVtxsForCharged = cms.uint32(0),
-            OnlyUseFirstDz = cms.bool(False),
-            PtMaxCharged = cms.double(-1.0),
-            maxDistanceToJetAxis = cms.double(0.07),
-            maxDtSigForPrimaryAssignment = cms.double(3.0),
-            maxDxyForJetAxisAssigment = cms.double(0.1),
-            maxDxyForNotReconstructedPrimary = cms.double(0.01),
-            maxDxySigForNotReconstructedPrimary = cms.double(2.0),
-            maxDzErrorForPrimaryAssignment = cms.double(0.05),
-            maxDzForJetAxisAssigment = cms.double(0.1),
-            maxDzForPrimaryAssignment = cms.double(0.1),
-            maxDzSigForPrimaryAssignment = cms.double(5.0),
-            maxJetDeltaR = cms.double(0.5),
-            minJetPt = cms.double(5.0), # lower from 25.0
-            preferHighRanked = cms.bool(True),
-            useTiming = cms.bool(False),
-            useVertexFit = cms.bool(True)
-        ),
-        jets = cms.InputTag("recoScoutingPFJetRecluster"),
-        particles = cms.InputTag("packedPFCandidates", "recoCands", pName),
-        produceAssociationToOriginalVertices = cms.bool(True),
-        produceNoPileUpCollection = cms.bool(False),
-        producePileUpCollection = cms.bool(False),
-        produceSortedVertices = cms.bool(False),
-        qualityForPrimary = cms.int32(2),
-        sorting = cms.PSet(
-
-        ),
-        usePVMET = cms.bool(True),
-        vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName)
-    )
-
     process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos = cms.EDProducer('UnifiedParticleTransformerAK4TagInfoProducer',
         jet_radius = cms.double(0.4),
         min_candidate_pt = cms.double(0.1),
@@ -522,12 +476,10 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         losttracks = cms.InputTag("lostTracks", "", pName),
         puppi_value_map = cms.InputTag(''),
-        #secondary_vertices = cms.InputTag('inclusiveCandidateSecondaryVertices'),
         secondary_vertices = cms.InputTag('slimmedSecondaryVertices', "", pName),
         jets = cms.InputTag('recoScoutingPFJetRecluster'),
         unsubjet_map = cms.InputTag(''),
         candidates = cms.InputTag("packedPFCandidates", "recoCands", pName),
-        #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidates", "vtxass", pName),
         # compute the features from the pat::PackedCandidates of the jet constituents, i.e. from the same
         # objects (and with the same packed precision and pseudo-tracks) the DeepNtuplizer training inputs
@@ -570,7 +522,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
                 modelName = cms.string("unifiedparticletransformer_AK4_scouting_v3"),
                 modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_v3/config.pbtxt"),
                 modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(True),
+                verbose = cms.untracked.bool(False),
                 allowedTries = cms.untracked.uint32(0),
                 useSharedMemory = cms.untracked.bool(True),
                 compression = cms.untracked.string(""),
@@ -609,7 +561,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
                 modelName = cms.string("unifiedparticletransformer_AK4_scouting_tt4q"),
                 modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_tt4q/config.pbtxt"),
                 modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(True),
+                verbose = cms.untracked.bool(False),
                 allowedTries = cms.untracked.uint32(0),
                 useSharedMemory = cms.untracked.bool(True),
                 compression = cms.untracked.string(""),
@@ -732,7 +684,6 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             process.recoScoutingPFJetRecluster, # jet clustering
             process.scoutingPFJetReclusterCorrFactors, # JEC
             process.scoutingPFJetReclusterTracksAssociatorAtVertex, process.scoutingPFJetReclusterCharge, # jet charge
-            process.scoutingPFJetReclusterPrimaryVertexAssociation, # pv association
             process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos, process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4Tags, process.scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagsTT4Q,
             process.patScoutingPFJetRecluster, # pat-ify
             process.slimmedJets
@@ -778,8 +729,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             useTrackMatchedVertexAssociation = cms.bool(True),
         )
 
-    # jetPtMin lowered 20->5 (2026-08-14, v16 production; 10 was an intermediate offline-validated step) -- see the
-    # matching comment on recoScoutingPFJetRecluster (plain) above.
+    # jetPtMin: see recoScoutingPFJetRecluster
     process.recoScoutingPFJetReclusterCHS = ak4PFJets.clone(
         src = ("packedPFCandidatesCHS", "recoCands", pName),
         jetPtMin = 5,
@@ -824,12 +774,10 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
         vertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         losttracks = cms.InputTag("lostTracks", "", pName),
         puppi_value_map = cms.InputTag(''),
-        #secondary_vertices = cms.InputTag('inclusiveCandidateSecondaryVertices'),
         secondary_vertices = cms.InputTag('slimmedSecondaryVertices', "", pName),
         jets = cms.InputTag('recoScoutingPFJetReclusterCHS'),
         unsubjet_map = cms.InputTag(''),
         candidates = cms.InputTag("packedPFCandidatesCHS", "recoCands", pName),
-        #vertex_associator = cms.InputTag("scoutingPFJetReclusterPrimaryVertexAssociation", "original", pName),
         vertex_associator = cms.InputTag("packedPFCandidatesCHS", "vtxass", pName),
         # see scoutingPFJetReclusterPFUnifiedParticleTransformerAK4TagInfos
         packed_candidates_association = cms.InputTag("packedPFCandidatesCHS", "", pName),
@@ -869,7 +817,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
                 modelName = cms.string("unifiedparticletransformer_AK4_scouting_tautagging"),
                 modelConfigPath = cms.FileInPath("RecoBTag/CombinedScouting/data/models/unifiedparticletransformer_AK4_scouting_tautagging/config.pbtxt"),
                 modelVersion = cms.string(""),
-                verbose = cms.untracked.bool(True),
+                verbose = cms.untracked.bool(False),
                 allowedTries = cms.untracked.uint32(0),
                 useSharedMemory = cms.untracked.bool(True),
                 compression = cms.untracked.string(""),
@@ -1045,6 +993,7 @@ def customizeForScoutingAK4PuppiJets(process, pName):
         primaryVertices = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName),
         dlenMin = cms.double(0.0),
         dlenSigMin = cms.double(3.0),
+        produceTable = cms.bool(False),
     )
 
     process.scoutingPuppi = puppi.clone(
@@ -1451,16 +1400,9 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
             puppiWeights = cms.InputTag("scoutingPuppi"),
         ))
 
-    # slimmedJets/slimmedJetsAK8 exist from the moment scoutingToMiniAOD_cff
-    # is loaded (a base PatFromScoutingJetProducer stub with NO
-    # packedPFCandidates parameter at all), regardless of whether the
-    # reclustered PATJetSlimmer-based versions (from
-    # customizeForScoutingAK4/AK8ReclusteredJets) were ever built in this
-    # process -- a bare hasattr() check can't tell the two apart and would
-    # throw "Illegal parameter ... packedPFCandidates" against the stub
-    # (caught by a local cmsRun smoke test, 2026-08-28, for a script that
-    # calls this function without ever calling the reclustering ones). Only
-    # touch the module if it's genuinely the PATJetSlimmer version.
+    # scoutingToMiniAOD_cff already defines slimmedJets/slimmedJetsAK8 as PatFromScoutingJetProducer stubs
+    # without a packedPFCandidates parameter, so only the PATJetSlimmer versions of the reclustered jets
+    # (customizeForScoutingAK4/AK8ReclusteredJets) are retargeted.
     weightedTag = cms.InputTag(outputMod, "", pName)
     if candSrcTarget == "packedPFCandidates":
         if hasattr(process, "slimmedJets") and process.slimmedJets.type_() == "PATJetSlimmer":
@@ -1488,37 +1430,26 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
 
 
 def customiseScoutingForStandalone(process):
+    """Add the scouting-to-MiniAOD conversion (scoutingToMiniAOD_cff) to the
+    scouting NanoAOD sequence. Safe to call more than once.
+
+    scoutingToMiniAOD_cff provides gmtStage2Digis/caloStage2Digis as copies of
+    the scouting L1 objects, so it cannot be combined with configurations that
+    unpack the full L1 from RAW under those labels (e.g. NANO:@ScoutMonitor).
+    """
+    if hasattr(process, "packedPFCandidates") and process.scoutingNanoSequence.contains(process.packedPFCandidates):
+        return process
+    for label in ("gmtStage2Digis", "caloStage2Digis"):
+        if hasattr(process, label) and getattr(process, label).type_() == "L1TRawToDigi":
+            raise RuntimeError("customiseScoutingForStandalone: process.%s unpacks L1 from RAW, which "
+                               "scoutingToMiniAOD_cff would replace by its scouting copy" % label)
 
     process.load("PhysicsTools.PatFromScouting.scoutingToMiniAOD_cff")
-
-    """
-    Minimal customization for scouting for scouting outside of CMSSW data formats.
-
-    The customization only:
-    - Loads particle data table (needed for PackedCandidate producer)
-    - Extends output to include scoutingTracks and L1 collections
-
-    The --step USER:...Task handles adding the producers.
-    The --eventcontent MINIAOD provides standard MiniAOD output commands.
-    """
-
-    # Load particle data table (needed for PackedCandidate producer)
+    # particle data table, needed by the packed-candidate producer
     process.load("SimGeneral.HepPDTESSource.pdt_cfi")
-
     process.scoutingNanoSequence += process.scoutingToMiniAODSequence
 
     return process
-
-def customiseForUParTInference(process, pName):
-
-    process = customiseScoutingForStandalone(process)
-    process = customizeForScoutingLostTracks(process, pName)
-    process = customiseForScoutingSecondaryCandidateVertices(process, pName)
-
-    process = customizeForScoutingAK4ReclusteredJets(process, pName)
-
-    return process
-
 
 
 def _retargetInputTags(pset, isTarget, newTag, skip=()):

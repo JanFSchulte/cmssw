@@ -15,10 +15,9 @@
  * The production PuppiProducer reads svIdx as puTierRescueSvIdx
  * (scoutingPuppiPUTierRescueSVAssoc in customizeForScoutingAK4PuppiJets): a
  * pileup-vertex candidate with svIdx >= 0 gets its full alpha-based weight.
- * The "svs" FlatTable output (per-SV kinematics and flight distances) is a
- * diagnostic used by the ScoutingPuppiCalibration package. Moved here from
- * ScoutingPuppiCalibration/Calibration/plugins (2026-11-03), since the
- * production configuration depends on it.
+ * The optional "svs" FlatTable output (per-SV kinematics and flight
+ * distances, produceTable) is a diagnostic used by the ScoutingPuppiCalibration
+ * package.
  *
  * inclusiveCandidateSecondaryVertices' daughters are reco::CandidatePtrs
  * into the "tracks" input of the SV reconstruction (packedPFCandidates:recoCands,
@@ -80,6 +79,7 @@ private:
   const edm::EDGetTokenT<std::vector<reco::Vertex>> pvToken_;
   const double dlenMin_;
   const double dlenSigMin_;
+  const bool produceTable_;
 };
 
 ScoutingCandidateSVAssociationProducer::ScoutingCandidateSVAssociationProducer(const edm::ParameterSet& iConfig)
@@ -88,12 +88,14 @@ ScoutingCandidateSVAssociationProducer::ScoutingCandidateSVAssociationProducer(c
           iConfig.getParameter<edm::InputTag>("secondaryVertices"))),
       pvToken_(consumes<std::vector<reco::Vertex>>(iConfig.getParameter<edm::InputTag>("primaryVertices"))),
       dlenMin_(iConfig.getParameter<double>("dlenMin")),
-      dlenSigMin_(iConfig.getParameter<double>("dlenSigMin")) {
+      dlenSigMin_(iConfig.getParameter<double>("dlenSigMin")),
+      produceTable_(iConfig.getParameter<bool>("produceTable")) {
   const auto& svDaughterTag = iConfig.getParameter<edm::InputTag>("svDaughterCandidates");
   if (!svDaughterTag.label().empty() && svDaughterTag != iConfig.getParameter<edm::InputTag>("candidates"))
     svDaughterCandToken_ = consumes<reco::PFCandidateCollection>(svDaughterTag);
   produces<edm::ValueMap<int>>("svIdx");
-  produces<nanoaod::FlatTable>("svs");
+  if (produceTable_)
+    produces<nanoaod::FlatTable>("svs");
 }
 
 void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const edm::EventSetup&) {
@@ -131,6 +133,21 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
         continue;  // not a "good" SV -- its daughters stay svIdx=-1
       }
 
+      for (unsigned int id = 0; id < sv.numberOfDaughters(); ++id) {
+        edm::Ptr<reco::Candidate> dPtr = sv.daughterPtr(id);
+        if (dPtr.isNull() || dPtr.id() != svDaughterHandle.id() || dPtr.key() >= nCand)
+          continue;
+        const auto& daughter = (*svDaughterHandle)[dPtr.key()];
+        const auto& cand = (*candHandle)[dPtr.key()];
+        if (daughter.pdgId() != cand.pdgId() || std::abs(daughter.pt() - cand.pt()) > 1e-4f * daughter.pt())
+          throw cms::Exception("LogicError")
+              << "ScoutingCandidateSVAssociationProducer: candidate " << dPtr.key()
+              << " differs between svDaughterCandidates and candidates, the collections are not index-aligned";
+        svIdxOut[dPtr.key()] = goodIdx;
+      }
+      ++goodIdx;
+      if (!produceTable_)
+        continue;
       pt.push_back(sv.pt());
       eta.push_back(sv.eta());
       phi.push_back(sv.phi());
@@ -151,20 +168,6 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
       Measurement1D d2d = vdistXY.distance(PV0, svState);
       dxy.push_back(d2d.value());
       dxySig.push_back(d2d.significance());
-
-      for (unsigned int id = 0; id < sv.numberOfDaughters(); ++id) {
-        edm::Ptr<reco::Candidate> dPtr = sv.daughterPtr(id);
-        if (dPtr.isNull() || dPtr.id() != svDaughterHandle.id() || dPtr.key() >= nCand)
-          continue;
-        const auto& daughter = (*svDaughterHandle)[dPtr.key()];
-        const auto& cand = (*candHandle)[dPtr.key()];
-        if (daughter.pdgId() != cand.pdgId() || std::abs(daughter.pt() - cand.pt()) > 1e-4f * daughter.pt())
-          throw cms::Exception("LogicError")
-              << "ScoutingCandidateSVAssociationProducer: candidate " << dPtr.key()
-              << " differs between svDaughterCandidates and candidates, the collections are not index-aligned";
-        svIdxOut[dPtr.key()] = goodIdx;
-      }
-      ++goodIdx;
     }
   }
 
@@ -174,6 +177,8 @@ void ScoutingCandidateSVAssociationProducer::produce(edm::Event& iEvent, const e
   svIdxFiller.fill();
   iEvent.put(std::move(svIdxMap), "svIdx");
 
+  if (!produceTable_)
+    return;
   auto svTable = std::make_unique<nanoaod::FlatTable>(pt.size(), "ScoutingPuppiCalibSV", false);
   svTable->addColumn<float>("pt", pt, "secondary vertex pt", 10);
   svTable->addColumn<float>("eta", eta, "secondary vertex eta", 12);
@@ -213,6 +218,7 @@ void ScoutingCandidateSVAssociationProducer::fillDescriptions(edm::Configuration
       ->setComment(
           "Minimum 3D decay length significance for an SV to count as \"good\" "
           "(same default as PhysicsTools.NanoAOD.vertices_cff's svCandidateTable).");
+  desc.add<bool>("produceTable", true)->setComment("Also produce the \"svs\" FlatTable of the good SVs.");
   descriptions.addWithDefaultLabel(desc);
 }
 
