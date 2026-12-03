@@ -26,9 +26,8 @@ SCOUTING_PUPPI_L1_RHO_SCALE = 0.67
 SCOUTING_PUPPI_AK8_L1_RHO_SCALE = SCOUTING_PUPPI_L1_RHO_SCALE
 
 # Re-rank the scouting vertices and use the re-sorted collection everywhere
-# (customizeForScoutingSortedPrimaryVertices below; CHS and PUPPI since
-# 2026-10-30, all other consumers -- plain candidates and jets, their taggers,
-# lost tracks, secondary vertices, V0s -- since 2026-11-04). The online vertex 0 is
+# (customizeForScoutingSortedPrimaryVertices below, applied by every derived
+# customisation of this file). The online vertex 0 is
 # more than 300 um from the generator vertex in 3-24% of MC events (QCD
 # HT-400to600 / HT-100to200), and in those events CHS drops the hard
 # scatter's tracks and PUPPI whole jets. On since 2026-10-30 (v20/v21
@@ -88,6 +87,7 @@ def customiseForScoutingSecondaryVertices(process, pName):
                                       process.inclusiveSecondaryVertices,
                                       process.slimmedSecondaryVertices)
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -135,6 +135,7 @@ def customiseForScoutingSecondaryCandidateVertices(process, pName):
     process.scoutingCandidateSecondaryVertexTask = cms.Task(process.inclusiveCandidateVertexFinder, process.candidateVertexMerger, process.candidateVertexArbitrator, process.inclusiveCandidateSecondaryVertices, process.slimmedCandidateSecondaryVertices)
 
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 def customizeForScoutingLostTracks(process, pName):
@@ -178,6 +179,7 @@ def customizeForScoutingLostTracks(process, pName):
 
     process.scoutingLostTracksTask = cms.Task(process.lostTracks, process.lostTrackCandidates)
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -199,6 +201,7 @@ def customizeForScoutingV0s(process, pName):
 
     process.scoutingV0Task = cms.Task(process.scoutingV0Candidates, process.slimmedKshortVertices, process.slimmedLambdaVertices)    
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -414,6 +417,7 @@ def customizeForScoutingAK8ReclusteredJets(process, pName):
             process.scoutingFatPFJetReclusterFlavourAssociation,
     )
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -926,6 +930,7 @@ def customizeForScoutingAK4ReclusteredJets(process, pName):
             process.scoutingPFJetReclusterCHSFlavourAssociation,
             )
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -1158,6 +1163,7 @@ def customizeForScoutingAK4PuppiJets(process, pName):
             process.scoutingPFJetReclusterPUPPIFlavourAssociation,
             )
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -1282,6 +1288,7 @@ def customizeForScoutingAK8PuppiJets(process, pName):
             process.scoutingFatPFJetReclusterPUPPIFlavourAssociation,
             )
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -1296,9 +1303,8 @@ def customizeForScoutingPuppiMET(process, pName):
     weight 1 and are kept out of the PUPPI neighbour sums and pileup
     reference, as offline, so a lepton on a pileup vertex or without a
     vertex cannot lose its weight and fake MET. The clone must be made after
-    customizeForScoutingAK4PuppiJets has applied the eta-segmented algos[0];
-    customizeForScoutingSortedPrimaryVertices re-points its vertexName like
-    scoutingPuppi's. PFMETProducer sums -p_T over
+    customizeForScoutingAK4PuppiJets has applied the eta-segmented algos[0].
+    PFMETProducer sums -p_T over
     packedPFCandidatesTrackMatchedVtxAssoc:recoCands, the collection the
     PUPPI weights are keyed to, with each candidate's weight. No MET
     significance (it needs jet resolutions that do not exist for scouting
@@ -1338,6 +1344,7 @@ def customizeForScoutingPuppiMET(process, pName):
     process.scoutingPuppiMETTask = cms.Task(process.scoutingPuppiNoLep, process.scoutingPuppiMET,
                                             process.scoutingPuppiMETTable)
     process.scoutingNanoSequence.associate(process.scoutingPuppiMETTask)
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -1426,6 +1433,7 @@ def customizeForScoutingPuppiCandidateWeightEmbedding(process, pName, candSrcTar
         if hasattr(process, "slimmedJetsAK8PUPPI"):
             process.slimmedJetsAK8PUPPI.packedPFCandidates = weightedTag
 
+    _sortPrimaryVertices(process, pName)
     return process
 
 
@@ -1452,94 +1460,55 @@ def customiseScoutingForStandalone(process):
     return process
 
 
-def _retargetInputTags(pset, isTarget, newTag, skip=()):
-    """Replace, recursively through PSets/VPSets, every InputTag (and VInputTag
-    entry) of pset for which isTarget(tag) holds by a fresh copy of newTag with
-    the original's trackedness. Fresh copies, because one InputTag object can
-    be shared by several modules (e.g. src = process.packedPFCandidates.src).
-    Parameters named in skip are left alone. Returns the replaced names."""
-    def fresh(tag):
-        maker = cms.InputTag if tag.isTracked() else cms.untracked.InputTag
-        return maker(newTag.getModuleLabel(), newTag.getProductInstanceLabel(), newTag.getProcessName())
-    changed = []
-    for name in pset.parameterNames_():
-        if name in skip:
-            continue
-        par = getattr(pset, name)
-        if isinstance(par, cms.InputTag):
-            if isTarget(par):
-                setattr(pset, name, fresh(par))
-                changed.append(name)
-        elif isinstance(par, cms.VInputTag):
-            tags = [e if isinstance(e, cms.InputTag) else cms.InputTag._valueFromString(e) for e in par]
-            if any(isTarget(t) for t in tags):
-                setattr(pset, name, type(par)(*[fresh(t) if isTarget(t) else t for t in tags]))
-                changed.append(name)
-        elif isinstance(par, cms.PSet):
-            changed += ["%s.%s" % (name, c) for c in _retargetInputTags(par, isTarget, newTag, skip)]
-        elif isinstance(par, cms.VPSet):
-            for i, ps in enumerate(par):
-                changed += ["%s[%d].%s" % (name, i, c) for c in _retargetInputTags(ps, isTarget, newTag, skip)]
-    return changed
+ONLINE_PRIMARY_VERTICES = "offlineSlimmedPrimaryVerticesOnline"
 
 
-def customizeForScoutingSortedPrimaryVertices(process, pName, verbose=False):
-    """Replace the scouting vertices by a copy re-sorted with
-    ScoutingPrimaryVertexSorter (offline physics-object score: anti-kT 0.4
-    track-jet pT^2, lepton pT^2, track MET) EVERYWHERE in the process, so
-    vertex 0 is the hard scatter for every consumer: the plain, CHS and PUPPI
-    candidates (vertex association, fromPV, dz), lost tracks, secondary
-    vertices and V0s, all jets with their JEC/track association and taggers
-    (UParT, ParticleNet), the PUPPI weights and PUPPI MET, the pileup table,
-    and analyzers such as the DeepNtuplizer.
+def customizeForScoutingSortedPrimaryVertices(process, pName):
+    """Re-rank the scouting vertices with ScoutingPrimaryVertexSorter (offline
+    physics-object score: anti-kT 0.4 track-jet pT^2, lepton pT^2, track MET)
+    and make the re-sorted collection THE primary-vertex collection of the
+    process, so that vertex 0 is the hard scatter for every consumer: the
+    plain, CHS and PUPPI candidates (vertex association, fromPV, dz), lost
+    tracks, secondary vertices and V0s, all jets with their JEC/track
+    association and taggers, the PUPPI weights and PUPPI MET, the pileup
+    table, and analyzers such as the DeepNtuplizer.
 
-    Done by a sweep over all producers, filters and analyzers rather than a
-    list, so modules added later are covered as long as this runs LAST: every
-    InputTag to offlineSlimmedPrimaryVertices of this process (or without a
-    process name, which resolves to it) is re-pointed. Two exceptions keep
-    the online collection: the sorter's own input, and the candidate
-    producers' dzReferenceVertices -- particle.dz()/dxy() are measured from
-    the online vertex 0 and particle.vertex() indexes the online collection
-    (see Run3ScoutingParticleToPackedCandidateProducer.cc). The raw scouting
-    vertex tables of the NanoAOD read hltScoutingPrimaryVertexPacker directly
-    and stay in the online order.
+    The sorted collection takes over the label offlineSlimmedPrimaryVertices
+    and the online one moves to ONLINE_PRIMARY_VERTICES, so every module reads
+    the sorted vertices regardless of when it is defined. The only readers of
+    the online collection are the sorter itself and the candidate producers'
+    dzReferenceVertices: particle.dz()/dxy() are measured from the online
+    vertex 0 and particle.vertex() indexes the online collection (see
+    Run3ScoutingParticleToPackedCandidateProducer.cc). The raw scouting
+    vertex table of the NanoAOD reads hltScoutingPrimaryVertexPacker directly
+    and stays in the online order, consistent with the vertex indices of the
+    other raw scouting tables.
 
-    Called at the end of customiseScoutingNanoDerived when
-    SCOUTING_SORT_PRIMARY_VERTICES is set, and at the end of the scouting
-    DeepNtuplizer configs. verbose=True prints the re-pointed parameters."""
-    online = cms.InputTag("offlineSlimmedPrimaryVertices", "", pName)
-    sortedVtx = cms.InputTag("scoutingPrimaryVerticesSorted", "", pName)
-    process.scoutingPrimaryVerticesSorted = cms.EDProducer("ScoutingPrimaryVertexSorter",
-        src = process.packedPFCandidates.src,
-        vertices = online,
-        tracks = process.packedPFCandidates.tracks,
-        algo = cms.string("trackJets"),
-    )
-
-    def isOnline(tag):
-        return (tag.getModuleLabel() == "offlineSlimmedPrimaryVertices" and
-                tag.getProductInstanceLabel() == "" and tag.getProcessName() in ("", pName))
-
-    retargeted = []
-    modules = dict(process.producers_())
-    modules.update(process.filters_())
-    modules.update(process.analyzers_())
-    for label, mod in sorted(modules.items()):
-        if label == "scoutingPrimaryVerticesSorted":
-            continue
-        changed = _retargetInputTags(mod, isOnline, sortedVtx, skip=("dzReferenceVertices",))
-        if changed and mod.type_() == "Run3ScoutingParticleToPackedCandidateProducer":
-            mod.dzReferenceVertices = cms.InputTag(online.getModuleLabel(), "", pName)
-        retargeted += ["%s.%s" % (label, c) for c in changed]
-    if verbose:
-        print("customizeForScoutingSortedPrimaryVertices: %d parameters re-pointed to %s" % (len(retargeted), sortedVtx.getModuleLabel()))
-        for r in retargeted:
-            print("    " + r)
-
-    process.scoutingSortedPrimaryVerticesTask = cms.Task(process.scoutingPrimaryVerticesSorted)
-    if hasattr(process, "scoutingNanoSequence"):
-        process.scoutingNanoSequence.associate(process.scoutingSortedPrimaryVerticesTask)
+    Applied by every derived customisation of this file when
+    SCOUTING_SORT_PRIMARY_VERTICES is set; safe to call more than once."""
+    online = cms.InputTag(ONLINE_PRIMARY_VERTICES, "", pName)
+    if not hasattr(process, ONLINE_PRIMARY_VERTICES):
+        setattr(process, ONLINE_PRIMARY_VERTICES, process.offlineSlimmedPrimaryVertices.clone())
+        process.offlineSlimmedPrimaryVertices = cms.EDProducer("ScoutingPrimaryVertexSorter",
+            src = process.packedPFCandidates.src,
+            vertices = online,
+            tracks = process.packedPFCandidates.tracks,
+            algo = cms.string("trackJets"),
+        )
+        process.scoutingSortedPrimaryVerticesTask = cms.Task(getattr(process, ONLINE_PRIMARY_VERTICES),
+                                                             process.offlineSlimmedPrimaryVertices)
+        if hasattr(process, "scoutingToMiniAODTask"):
+            process.scoutingToMiniAODTask.add(process.scoutingSortedPrimaryVerticesTask)
+    # candidates defined since the last call (clones of packedPFCandidates inherit the setting)
+    for mod in process.producers_().values():
+        if mod.type_() == "Run3ScoutingParticleToPackedCandidateProducer":
+            mod.dzReferenceVertices = cms.InputTag(ONLINE_PRIMARY_VERTICES, "", pName)
     return process
+
+
+def _sortPrimaryVertices(process, pName):
+    if SCOUTING_SORT_PRIMARY_VERTICES:
+        customizeForScoutingSortedPrimaryVertices(process, pName)
 
 
 def customiseScoutingNanoDerived(process, pName):
@@ -1800,9 +1769,7 @@ def customiseScoutingNanoDerived(process, pName):
         process.scoutingFatPFJetReclusterPUPPIMCTableTask = cms.Task(process.scoutingFatPFJetReclusterPUPPIMCTask, process.scoutingFatPFJetReclusterPUPPIMCTable)
         process.scoutingNanoSequence.associate(process.scoutingFatPFJetReclusterPUPPIMCTableTask)
 
-    if SCOUTING_SORT_PRIMARY_VERTICES:
-        process = customizeForScoutingSortedPrimaryVertices(process, pName)
-
+    _sortPrimaryVertices(process, pName)
     return process
 
 
