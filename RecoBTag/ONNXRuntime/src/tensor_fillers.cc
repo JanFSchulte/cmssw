@@ -1,5 +1,8 @@
 #include "RecoBTag/ONNXRuntime/interface/tensor_fillers.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace btagbtvdeep {
 
   void jet_tensor_filler(float*& ptr, const btagbtvdeep::DeepFlavourFeatures& features) {
@@ -332,7 +335,8 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::ChargedCandidateFeatures& c_pf_features,
-                                          ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kChargedCandidates) {
       inputs.push_back(c_pf_features.btagPf_trackEtaRel);
@@ -358,6 +362,15 @@ namespace btagbtvdeep {
       inputs.push_back(c_pf_features.lostInnerHits);
       inputs.push_back(c_pf_features.numberOfPixelHits);
       inputs.push_back(c_pf_features.numberOfStripHits);
+      if (extended) {
+        inputs.push_back(c_pf_features.puppiw);
+        // trained on the DeepNtuplizer Cpfcan_etarel, defined like the neutral-candidate etarel (|deta| - 0.5,
+        // clipped to [-2, 0]); ChargedCandidateFeatures::etarel is the signed deta that DeepDoubleX reads
+        inputs.push_back(std::isfinite(c_pf_features.etarel)
+                             ? std::clamp(std::fabs(c_pf_features.etarel) - 0.5f, -2.f, 0.f)
+                             : -0.5f);
+        inputs.push_back(c_pf_features.phirel);
+      }
       inputs.push_back(c_pf_features.px);
       inputs.push_back(c_pf_features.py);
       inputs.push_back(c_pf_features.pz);
@@ -372,7 +385,8 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::NeutralCandidateFeatures& n_pf_features,
-                                          ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kNeutralCandidates) {
       inputs.push_back(n_pf_features.pt);
@@ -382,6 +396,8 @@ namespace btagbtvdeep {
       inputs.push_back(n_pf_features.deltaR);
       inputs.push_back(n_pf_features.isGamma);
       inputs.push_back(n_pf_features.drminsv);
+      if (extended)
+        inputs.push_back(n_pf_features.puppiw);
       inputs.push_back(n_pf_features.px);
       inputs.push_back(n_pf_features.py);
       inputs.push_back(n_pf_features.pz);
@@ -397,7 +413,8 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::SecondaryVertexFeatures& sv_features,
-                                          ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kVertices) {
       inputs.push_back(sv_features.pt);
@@ -414,6 +431,10 @@ namespace btagbtvdeep {
       inputs.push_back(sv_features.d3dsig);
       inputs.push_back(sv_features.costhetasvpv);
       inputs.push_back(sv_features.enratio);
+      if (extended) {
+        inputs.push_back(sv_features.puppiw);
+        inputs.push_back(sv_features.charge_sum);
+      }
       inputs.push_back(sv_features.px);
       inputs.push_back(sv_features.py);
       inputs.push_back(sv_features.pz);
@@ -428,7 +449,8 @@ namespace btagbtvdeep {
   }
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::LostTracksFeatures& lt_features,
-                                          ScoutingUparT::InputFeatures ifeature) {
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended) {
     std::vector<float> inputs;
     if (ifeature == ScoutingUparT::kLostTracks) {
       inputs.push_back(lt_features.btagPf_trackEtaRel);
@@ -445,6 +467,10 @@ namespace btagbtvdeep {
       inputs.push_back(lt_features.chi2);
       inputs.push_back(lt_features.quality);
       inputs.push_back(lt_features.charge);
+      if (extended) {
+        inputs.push_back(lt_features.dz);
+        inputs.push_back(lt_features.pt);
+      }
       inputs.push_back(lt_features.lostInnerHits);
       inputs.push_back(lt_features.numberOfPixelHits);
       inputs.push_back(lt_features.numberOfStripHits);

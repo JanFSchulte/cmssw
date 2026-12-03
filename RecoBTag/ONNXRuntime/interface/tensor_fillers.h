@@ -43,16 +43,20 @@ namespace btagbtvdeep {
                                   UparT::InputFeatures ifeature);
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::ChargedCandidateFeatures& c_pf_features,
-                                          ScoutingUparT::InputFeatures ifeature);
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended = false);
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::NeutralCandidateFeatures& n_pf_features,
-                                          ScoutingUparT::InputFeatures ifeature);
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended = false);
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::SecondaryVertexFeatures& sv_features,
-                                          ScoutingUparT::InputFeatures ifeature);
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended = false);
 
   std::vector<float> inputs_ScoutingUparT(const btagbtvdeep::LostTracksFeatures& lt_features,
-                                          ScoutingUparT::InputFeatures ifeature);
+                                          ScoutingUparT::InputFeatures ifeature,
+                                          bool extended = false);
 
   template <class parT_features>
   void parT_tensor_filler(cms::Ort::FloatArrays& data,
@@ -138,20 +142,22 @@ namespace btagbtvdeep {
                                    const std::vector<UparT_features>& features,
                                    const unsigned int max_n,
                                    const float*& start,
-                                   unsigned offset) {
+                                   unsigned offset,
+                                   bool extended = false) {
+    const unsigned int n_features = ScoutingUparT::nInputFeatures(ifeature, extended);
     float* ptr = nullptr;
     for (std::size_t n = 0; n < max_n; n++) {
       const auto& f = features.at(n);
-      ptr = &data[ifeature][offset + n * ScoutingUparT::N_InputFeatures.at(ifeature)];
+      ptr = &data[ifeature][offset + n * n_features];
       start = ptr;
-      const std::vector<float>& inputs = inputs_ScoutingUparT(f, ifeature);
+      const std::vector<float>& inputs = inputs_ScoutingUparT(f, ifeature, extended);
       for (unsigned int i = 0; i < inputs.size(); i++) {
         *ptr = inputs[i];
         ++ptr;
       }
       if (!inputs.empty())
         --ptr;
-      assert(start + ScoutingUparT::N_InputFeatures.at(ifeature) - 1 == ptr);
+      assert(start + n_features - 1 == ptr);
     }
   }
 
@@ -159,14 +165,15 @@ namespace btagbtvdeep {
   void ScoutingUparT_tensor_filler(std::vector<float>& vdata,
                                    const ScoutingUparT::InputFeatures ifeature,
                                    const std::vector<UparT_features>& features,
-                                   const unsigned int target_n) {
+                                   const unsigned int target_n,
+                                   bool extended = false) {
     unsigned int n = std::clamp(
         (unsigned int)features.size(), (unsigned int)0, (unsigned int)ScoutingUparT::N_AcceptedFeatures.at(ifeature));
     for (unsigned int count = 0; count < n; count++) {
-      const std::vector<float>& inputs = inputs_ScoutingUparT(features.at(count), ifeature);
+      const std::vector<float>& inputs = inputs_ScoutingUparT(features.at(count), ifeature, extended);
       vdata.insert(vdata.end(), inputs.begin(), inputs.end());
     }
-    unsigned int n_features = ScoutingUparT::N_InputFeatures.at(ifeature);
+    unsigned int n_features = ScoutingUparT::nInputFeatures(ifeature, extended);
     if (n < target_n)
       vdata.insert(vdata.end(), (target_n - n) * n_features, 0);  // Add 0 to unfilled part as padding value
   }

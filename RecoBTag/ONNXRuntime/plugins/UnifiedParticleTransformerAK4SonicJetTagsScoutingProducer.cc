@@ -37,6 +37,7 @@ private:
   const edm::EDGetTokenT<TagInfoCollection> src_;
   std::vector<std::string> flav_names_;
   std::vector<std::string> input_names_;
+  const bool extended_inputs_;
 
   bool skippedInference_ = false;
 
@@ -57,7 +58,8 @@ UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::UnifiedParticleTransf
     : TritonEDProducer<>(iConfig),
       src_(consumes<TagInfoCollection>(iConfig.getParameter<edm::InputTag>("src"))),
       flav_names_(iConfig.getParameter<std::vector<std::string>>("flav_names")),
-      input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")) {
+      input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")),
+      extended_inputs_(iConfig.getParameter<bool>("extended_inputs")) {
   if (input_names_.size() != active_features_.size())
     throw cms::Exception("Configuration") << "UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer: expected "
                                           << active_features_.size() << " input_names, got " << input_names_.size();
@@ -79,6 +81,10 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::fillDescriptions
       ->setComment("model inputs for charged candidates, neutral candidates, secondary vertices and lost tracks");
   desc.add<std::vector<std::string>>("flav_names", {"probb", "probbb", "probleptonicB", "probc", "probuds", "probg"})
       ->setComment("labels of the model output classes, in output order");
+  desc.add<bool>("extended_inputs", false)
+      ->setComment(
+          "the model takes the extended feature set (30/12/20/23 features per charged candidate/neutral "
+          "candidate/SV/lost track) instead of the base one (27/11/18/21)");
   descriptions.addWithDefaultLabel(desc);
 }
 
@@ -132,13 +138,13 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::acquire(edm::Eve
       auto &vdata = (*tdata)[jet_n];
 
       if (ifeature == ScoutingUparT::kChargedCandidates)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.c_pf_features, target_n_cpf);
+        ScoutingUparT_tensor_filler(vdata, ifeature, features.c_pf_features, target_n_cpf, extended_inputs_);
       else if (ifeature == ScoutingUparT::kNeutralCandidates)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.n_pf_features, target_n_npf);
+        ScoutingUparT_tensor_filler(vdata, ifeature, features.n_pf_features, target_n_npf, extended_inputs_);
       else if (ifeature == ScoutingUparT::kVertices)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.sv_features, target_n_vtx);
+        ScoutingUparT_tensor_filler(vdata, ifeature, features.sv_features, target_n_vtx, extended_inputs_);
       else if (ifeature == ScoutingUparT::kLostTracks)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.lt_features, target_n_lt);
+        ScoutingUparT_tensor_filler(vdata, ifeature, features.lt_features, target_n_lt, extended_inputs_);
     }
     input.toServer(tdata);
   }

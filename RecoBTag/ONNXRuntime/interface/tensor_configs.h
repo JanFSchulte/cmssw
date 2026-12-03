@@ -130,6 +130,7 @@ namespace ScoutingUparT {
   inline constexpr unsigned n_npf_accept = 32;
   inline constexpr unsigned n_sv_accept = 4;
 
+  // features per candidate of the base feature set (model_v3, model_upartv2)
   constexpr std::array<unsigned int, kEnd> N_InputFeatures{{
       27,  // kChargedCandidates
       11,  // kNeutralCandidates
@@ -140,6 +141,23 @@ namespace ScoutingUparT {
       4,   // kVertices4Vec
       4,   // kLostTracks4Vec
   }};
+
+  // features per candidate of the extended feature set: the base features plus the PUPPI weights (charged,
+  // neutral, SV), the charged-candidate eta/phi relative to the jet, the SV charge sum and the lost-track dz and pt
+  constexpr std::array<unsigned int, kEnd> N_InputFeaturesExtended{{
+      30,  // kChargedCandidates
+      12,  // kNeutralCandidates
+      20,  // kVertices
+      23,  // kLostTracks
+      4,   // kChargedCandidates4Vec
+      4,   // kNeutralCandidates4Vec
+      4,   // kVertices4Vec
+      4,   // kLostTracks4Vec
+  }};
+
+  inline unsigned int nInputFeatures(InputFeatures ifeature, bool extended) {
+    return extended ? N_InputFeaturesExtended.at(ifeature) : N_InputFeatures.at(ifeature);
+  }
 
   constexpr std::array<unsigned int, kEnd> N_AcceptedFeatures{{
       n_cpf_accept,  // kChargedCandidates
