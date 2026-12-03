@@ -60,6 +60,8 @@ class HistogramProbabilityEstimator;
 #include "FWCore/Framework/interface/EventSetupRecordImplementation.h"
 #include "FWCore/Framework/interface/EventSetupRecordKey.h"
 #include "DataFormats/Common/interface/AssociationMap.h"
+#include "DataFormats/Common/interface/Association.h"
+#include "FWCore/Utilities/interface/Exception.h"
 
 class UnifiedParticleTransformerAK4TagInfoProducer : public edm::stream::EDProducer<> {
 public:
@@ -93,6 +95,8 @@ private:
   edm::EDGetTokenT<JetMatchMap> unsubjet_map_token_;
   edm::EDGetTokenT<edm::ValueMap<float>> puppi_value_map_token_;
   edm::EDGetTokenT<edm::ValueMap<int>> quality_map_token_;
+  // optional: constituents are reco::PFCandidates with an associated pat::PackedCandidate, used instead
+  edm::EDGetTokenT<edm::Association<pat::PackedCandidateCollection>> packed_candidates_association_token_;
   edm::EDGetTokenT<edm::ValueMap<int>> pvasq_value_map_token_;
   edm::EDGetTokenT<edm::Association<VertexCollection>> pvas_token_;
   const edm::EDGetTokenT<edm::View<reco::Candidate>> candidateToken_;
@@ -176,6 +180,11 @@ UnifiedParticleTransformerAK4TagInfoProducer::UnifiedParticleTransformerAK4TagIn
     quality_map_token_ = consumes<edm::ValueMap<int>>(quality_tag);
   }
 
+  const auto& packed_association_tag = iConfig.getParameter<edm::InputTag>("packed_candidates_association");
+  if (!packed_association_tag.label().empty())
+    packed_candidates_association_token_ =
+        consumes<edm::Association<pat::PackedCandidateCollection>>(packed_association_tag);
+
   const auto& unsubjet_map_tag = iConfig.getParameter<edm::InputTag>("unsubjet_map");
   if (!unsubjet_map_tag.label().empty()) {
     unsubjet_map_token_ = consumes<JetMatchMap>(unsubjet_map_tag);
@@ -204,6 +213,12 @@ void UnifiedParticleTransformerAK4TagInfoProducer::fillDescriptions(edm::Configu
   desc.add<edm::InputTag>("unsubjet_map", {});
   desc.add<edm::InputTag>("candidates", edm::InputTag("packedPFCandidates"));
   desc.add<edm::InputTag>("quality", edm::InputTag(""));
+  desc.add<edm::InputTag>("packed_candidates_association", edm::InputTag(""))
+      ->setComment(
+          "Optional edm::Association<pat::PackedCandidateCollection> keyed to the jet constituents "
+          "(reco::PFCandidates). If set, every constituent is replaced by its associated "
+          "pat::PackedCandidate, with the PUPPI weight it carries, so that the features are computed "
+          "as for MiniAOD-like packed candidates (e.g. for jets from HLT scouting candidates).");
   desc.add<edm::InputTag>("vertex_associator", edm::InputTag("primaryVertexAssociation", "original"));
   desc.add<bool>("fallback_puppi_weight", false);
   desc.add<bool>("fallback_vertex_association", false);
@@ -264,6 +279,11 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
   if (scouting_) {
     iEvent.getByToken(quality_map_token_, quality_value_map);
   }
+  const bool use_packed_association = !packed_candidates_association_token_.isUninitialized();
+  edm::Handle<edm::Association<pat::PackedCandidateCollection>> packed_candidates_association;
+  if (use_packed_association) {
+    iEvent.getByToken(packed_candidates_association_token_, packed_candidates_association);
+  }
   edm::Handle<edm::ValueMap<pat::JetCorrFactors>> jet_corr_factors;
   if (use_jet_corr_factors_) {
     iEvent.getByToken(jet_corr_factors_token_, jet_corr_factors);
@@ -297,6 +317,17 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
     }
     const auto& unsubJet =
         (use_unsubjet_map_ && (*unsubjet_map)[jet_ref].isNonnull()) ? *(*unsubjet_map)[jet_ref] : jet;
+    // jet constituent i, or its associated pat::PackedCandidate (packed_candidates_association)
+    auto constituent = [&](unsigned int i) -> const reco::Candidate* {
+      if (!use_packed_association)
+        return unsubJet.daughter(i);
+      const auto& ptr = unsubJet.daughterPtr(i);
+      const auto packed = packed_candidates_association->get(ptr.id(), ptr.key());
+      if (packed.isNull())
+        throw cms::Exception("LogicError") << "UnifiedParticleTransformerAK4TagInfoProducer: jet constituent "
+                                           << ptr.id() << ":" << ptr.key() << " has no associated packed candidate";
+      return &*packed;
+    };
     const auto* pf_jet = dynamic_cast<const reco::PFJet*>(&unsubJet);
     const auto* pat_jet = dynamic_cast<const pat::Jet*>(&unsubJet);
 
@@ -417,7 +448,7 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
       }
       // fill collection, from DeepTNtuples plus some styling
       for (unsigned int i = 0; i < unsubJet.numberOfDaughters(); i++) {
-        auto cand = unsubJet.daughter(i);
+        auto cand = constituent(i);
         if (cand) {
           // candidates under 100MeV (configurable) are not considered
           // might change if we use also white-listing
@@ -464,7 +495,7 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
 
       for (unsigned int i = 0; i < unsubJet.numberOfDaughters(); i++) {
         // get pointer and check that is correct
-        auto cand = dynamic_cast<const reco::Candidate*>(unsubJet.daughter(i));
+        auto cand = constituent(i);
         if (!cand)
           continue;
         // candidates under 100MeV are not considered
@@ -501,7 +532,9 @@ void UnifiedParticleTransformerAK4TagInfoProducer::produce(edm::Event& iEvent, c
                 << "use fallback_puppi_weight option to use " << puppiw << " for reco_cand as default";
           }
         } else if (packed_cand) {
-          if (use_puppi_value_map_)
+          if (use_packed_association)
+            puppiw = packed_cand->puppiWeight();
+          else if (use_puppi_value_map_)
             puppiw = (*puppi_value_map)[cand_ptr];
           else if (!fallback_puppi_weight_) {
             throw edm::Exception(edm::errors::InvalidReference, "PUPPI value map missing")
