@@ -5,9 +5,7 @@ __init__.py
 #*#
 *~
 *.pb
-ScoutingPuppiCalibration/Calibration/results
-ScoutingPuppiCalibration/Calibration/crab/crab_projects
-ScoutingPuppiCalibration/Calibration/analysis/results
+
 # ignore partially applied patches and their backup
 *.rej
 *.orig
