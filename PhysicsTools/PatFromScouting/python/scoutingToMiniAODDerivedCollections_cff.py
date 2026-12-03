@@ -172,18 +172,13 @@ def customizeForScoutingLostTracks(process, pName):
     )
 
 
-    #process.lostTracks = cms.EDProducer("Run3ScoutingLostTrackProducer",
-    #        src = cms.InputTag("scoutingTracks"),
-    #        particles = cms.InputTag("packedPFCandidates", "", "%s"%pName)
-    #)
-    #Candidates from LostTracks
+    # candidates from the lost tracks
     process.lostTrackCandidates = cms.EDProducer("ConcreteChargedCandidateProducer",
         src = cms.InputTag("lostTracks", "", pName),
         particleType = cms.string('pi+')
     )
 
     process.scoutingLostTracksTask = cms.Task(process.lostTracks, process.lostTrackCandidates)
-    #process.scoutingLostTracksTask = cms.Task(process.lostTracks)
 
     return process
 
