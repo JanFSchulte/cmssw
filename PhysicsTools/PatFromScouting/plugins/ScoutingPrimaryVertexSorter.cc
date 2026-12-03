@@ -13,7 +13,8 @@
  * PUPPI, finding no leading-vertex charged neighbours, zeroes its neutrals
  * as well.
  *
- * Charged candidates are associated to vertices with the same dz scan as
+ * Charged candidates are associated to vertices with the same track match and
+ * dz scan (interface/ScoutingVertexAssociation.h) as
  * Run3ScoutingParticleToPackedCandidateProducer's useImprovedVertexAssociation
  * + useTrackMatchedVertexAssociation mode (track dz(Point) for a confident
  * track match, linear z shift from particle.dz()/dzsig() otherwise; same
@@ -59,7 +60,8 @@
 #include "DataFormats/TrackReco/interface/Track.h"
 #include "DataFormats/TrackReco/interface/TrackFwd.h"
 #include "DataFormats/Math/interface/LorentzVector.h"
-#include "DataFormats/Math/interface/deltaPhi.h"
+
+#include "PhysicsTools/PatFromScouting/interface/ScoutingVertexAssociation.h"
 
 #include "fastjet/ClusterSequence.hh"
 #include "fastjet/JetDefinition.hh"
@@ -177,68 +179,17 @@ void ScoutingPrimaryVertexSorter::produce(edm::Event& iEvent, const edm::EventSe
       const int absId = std::abs(pdgId);
       if (pdgId == 22 || pdgId == 130 || pdgId == 1 || pdgId == 2 || pdgId == 0)
         continue;  // neutral: carries no vertex information
-      const bool relativeTrackVars = particle.relative_trk_vars();
-      const float trkPt = relativeTrackVars ? particle.trk_pt() + particle.pt() : particle.trk_pt();
-      if (!(trkPt > 0))
+      const auto trk = scoutingvtx::trackKinematics(particle);
+      if (!(trk.pt > 0))
         continue;
-      const float trkEta = relativeTrackVars ? particle.trk_eta() + particle.eta() : particle.trk_eta();
-      const float trkPhi = relativeTrackVars ? particle.trk_phi() + particle.phi() : particle.trk_phi();
 
-      // greedy kinematic track match, identical to the candidate producer's
-      int matchedTrackIdx = -1;
-      float matchedTrackMetric = 999.f;
-      for (size_t iTk = 0; iTk < tracks.size(); ++iTk) {
-        if (trackUsed[iTk])
-          continue;
-        const auto& tk = tracks[iTk];
-        const float dEta = trkEta - tk.eta();
-        const float dPhi = reco::deltaPhi(trkPhi, tk.phi());
-        const float dPtRel = std::abs(trkPt - tk.pt()) / trkPt;
-        const float metric = dEta * dEta + dPhi * dPhi + dPtRel * dPtRel;
-        if (metric < matchedTrackMetric) {
-          matchedTrackMetric = metric;
-          matchedTrackIdx = static_cast<int>(iTk);
-        }
-      }
-      constexpr float kTrackMatchMaxMetric = 0.01f;
-      const bool confident = (matchedTrackIdx >= 0 && matchedTrackMetric < kTrackMatchMaxMetric);
-      if (confident)
-        trackUsed[matchedTrackIdx] = true;
-
-      // nearest vertex in dz significance, same window as the candidate producer
-      int bestVtx = -1;
-      double bestDist = std::numeric_limits<double>::max();
-      double bestDz = 0.;
-      double bestDzE = 0.;
-      const reco::Track* tk = confident ? &tracks[matchedTrackIdx] : nullptr;
-      const double tkDzErr = tk ? tk->dzError() : 0.;
-      const float dzSig0 = particle.dzsig();
-      const double dzErr0 =
-          (dzSig0 != 0.f) ? std::abs(static_cast<double>(particle.dz()) / static_cast<double>(dzSig0)) : 0.;
-      // as in the candidate producer: without a usable dz uncertainty the particle is not associated
-      const bool useTrack = tk != nullptr;
-      if (useTrack ? !(tkDzErr > 0. && std::isfinite(tkDzErr)) : !(dzErr0 > 0. && std::isfinite(dzErr0)))
+      // same track match and dz scan as the candidate producer (with useTrackMatchedVertexAssociation)
+      const int matchedTrackIdx = scoutingvtx::matchTrack(trk, tracks, trackUsed);
+      const reco::Track* tk = matchedTrackIdx >= 0 ? &tracks[matchedTrackIdx] : nullptr;
+      const auto scan = scoutingvtx::scanVertices(particle, tk, vertices, z0);
+      if (!scan.passes(maxDzForAssignment_, maxDzSigForAssignment_))
         continue;
-      for (size_t iv = 0; iv < nVtx; ++iv) {
-        double dzI, dzE;
-        if (useTrack) {
-          dzI = tk->dz(vertices[iv].position());
-          dzE = std::hypot(tkDzErr, static_cast<double>(vertices[iv].zError()));
-        } else {
-          dzI = static_cast<double>(particle.dz()) - (vertices[iv].position().z() - z0);
-          dzE = std::hypot(dzErr0, static_cast<double>(vertices[iv].zError()));
-        }
-        const double dist = (dzI / dzE) * (dzI / dzE);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestVtx = static_cast<int>(iv);
-          bestDz = dzI;
-          bestDzE = dzE;
-        }
-      }
-      if (bestVtx < 0 || std::abs(bestDz) >= maxDzForAssignment_ ||
-          std::abs(bestDz) / bestDzE >= maxDzSigForAssignment_)
-        continue;
+      const int bestVtx = scan.bestVtx;
 
       float scale = 1.f;
       if (tk && particle.pt() > 0) {

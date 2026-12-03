@@ -34,6 +34,7 @@
 #include "DataFormats/Math/interface/LorentzVector.h"
 #include "DataFormats/Math/interface/deltaR.h"
 
+#include "PhysicsTools/PatFromScouting/interface/ScoutingVertexAssociation.h"
 #include "SimGeneral/HepPDTRecord/interface/ParticleDataTable.h"
 
 class Run3ScoutingParticleToPackedCandidateProducer : public edm::stream::EDProducer<> {
@@ -236,44 +237,14 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     float energy = std::sqrt(px * px + py * py + pz * pz + mass * mass);
     math::XYZTLorentzVector p4(px, py, pz, energy);
 
-    bool relativeTrackVars = particle.relative_trk_vars();
-    float trkPt = relativeTrackVars ? particle.trk_pt() + particle.pt() : particle.trk_pt();
-    float trkEta = relativeTrackVars ? particle.trk_eta() + particle.eta() : particle.trk_eta();
-    float trkPhi = relativeTrackVars ? particle.trk_phi() + particle.phi() : particle.trk_phi();
+    const auto trk = scoutingvtx::trackKinematics(particle);
+    const float trkPt = trk.pt, trkEta = trk.eta, trkPhi = trk.phi;
 
-    // Find a kinematically-matched reco::Track early, before deciding vtxIdx,
-    // so a confident match (if any) can be used below for genuine per-vertex
-    // dz/dxy via tracks[matchedTrackIdx].dz(Point)/.dxy(Point) -- exact
-    // analytic closest-approach formulas (DataFormats/TrackReco/TrackBase.h),
-    // depending on the vertex's full (x,y,z) position -- instead of
-    // approximating from particle.dz() by a z-only shift. The track-detail
-    // embedding block further down reuses this same search result rather
-    // than repeating it.
-    bool eligibleForTrackMatch = (pdgId != 22 && pdgId != 130 && pdgId != 2 && pdgId != 1 && trkPt > 0);
-    int matchedTrackIdx = -1;
-    float matchedTrackMetric = 999.f;
-    if (eligibleForTrackMatch) {
-      for (size_t iTk = 0; iTk < tracks.size(); ++iTk) {
-        if (trackUsed[iTk])
-          continue;
-        const auto& tk = tracks[iTk];
-        float dEta = trkEta - tk.eta();
-        float dPhi = reco::deltaPhi(trkPhi, tk.phi());
-        float dR2 = dEta * dEta + dPhi * dPhi;
-        float dPtRel = std::abs(trkPt - tk.pt()) / trkPt;
-        float metric = dR2 + dPtRel * dPtRel;
-        if (metric < matchedTrackMetric) {
-          matchedTrackMetric = metric;
-          matchedTrackIdx = static_cast<int>(iTk);
-        }
-      }
-    }
-    constexpr float kTrackMatchMaxMetric = 0.01f;
-    bool hasConfidentTrackMatch = (matchedTrackIdx >= 0 && matchedTrackMetric < kTrackMatchMaxMetric);
-    // mark the track as used right away, also for candidates dropped by CHS below, so that CHS and non-CHS
-    // instances match the same tracks to the same candidates
-    if (hasConfidentTrackMatch)
-      trackUsed[matchedTrackIdx] = true;
+    // Kinematic track match (also for candidates dropped by CHS below, so that CHS and non-CHS instances
+    // match the same tracks to the same candidates), used for the vertex association and the track details
+    const bool eligibleForTrackMatch = (pdgId != 22 && pdgId != 130 && pdgId != 2 && pdgId != 1 && trkPt > 0);
+    const int matchedTrackIdx = eligibleForTrackMatch ? scoutingvtx::matchTrack(trk, tracks, trackUsed) : -1;
+    const bool hasConfidentTrackMatch = matchedTrackIdx >= 0;
 
     int vtxIdx = particle.vertex();
     // Neutral candidates carry online index 0 by convention (no vertex
@@ -294,58 +265,29 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
 
     if (useImprovedVertexAssociation_ && charge != 0 && trkPt > 0 && !vertices.empty()) {
       // particle.vertex() is unreliable for charged candidates: at HLT it comes from a position match of the
-      // candidate's reference point to the vertices, which mostly fails. particle.dz()/dzsig() are the track dz
-      // to the online vertex 0. So associate to the vertex nearest in dz significance (with the dz/dzSig window
-      // of CommonTools/RecoAlgos/PrimaryVertexAssignment), computing the dz to each vertex from the matched
-      // reco::Track if there is one (and useTrackMatchedVertexAssociation), else by shifting the stored dz by
-      // the z difference between the vertices.
+      // candidate's reference point to the vertices, which mostly fails. So associate to the vertex nearest in
+      // dz significance, within the dz/dzSig window of CommonTools/RecoAlgos/PrimaryVertexAssignment, with the
+      // dz from the matched reco::Track if there is one (and useTrackMatchedVertexAssociation).
       const bool useTrack = useTrackMatchedVertexAssociation_ && hasConfidentTrackMatch;
       const reco::Track* matchedTrack = useTrack ? &tracks[matchedTrackIdx] : nullptr;
-      const float dzSig0 = particle.dzsig();
-      const double dzError =
-          useTrack ? matchedTrack->dzError() : (dzSig0 != 0.f ? std::abs(static_cast<double>(dz) / dzSig0) : 0.0);
-      if (dzError > 0.0 && std::isfinite(dzError)) {
-        double bestDist = std::numeric_limits<double>::max();
-        double secondBestDist = std::numeric_limits<double>::max();
-        int bestVtx = -1;
-        double bestDz = 0.0;
-        double bestDzE = 0.0;
-        for (size_t iv = 0; iv < vertices.size(); ++iv) {
-          const auto& vtxPosition = vertices[iv].position();
-          const double dzI =
-              useTrack ? matchedTrack->dz(vtxPosition) : static_cast<double>(dz) - (vtxPosition.z() - dzReferenceZ);
-          const double dzE = std::hypot(dzError, static_cast<double>(vertices[iv].zError()));
-          const double dist = (dzI / dzE) * (dzI / dzE);
-          if (iv == 0)
-            dzSigToVertex0Out = static_cast<float>(std::sqrt(dist));
-          if (dist < bestDist) {
-            secondBestDist = bestDist;
-            bestDist = dist;
-            bestVtx = static_cast<int>(iv);
-            bestDz = dzI;
-            bestDzE = dzE;
-          } else if (dist < secondBestDist) {
-            secondBestDist = dist;
-          }
+      const auto scan = scoutingvtx::scanVertices(particle, matchedTrack, vertices, dzReferenceZ);
+      if (scan.valid) {
+        dzSigToVertex0Out = static_cast<float>(scan.dzSigToVertex0);
+        if (scan.bestVtx >= 0) {
+          dzToPVOut = static_cast<float>(scan.bestDz);
+          dzSigToPVOut = static_cast<float>(std::sqrt(scan.bestDzSig2));
         }
-        if (bestVtx >= 0) {
-          dzToPVOut = static_cast<float>(bestDz);
-          dzSigToPVOut = static_cast<float>(std::sqrt(bestDist));
-        }
-        if (secondBestDist < std::numeric_limits<double>::max())
-          runnerUpDzSigOut = static_cast<float>(std::sqrt(secondBestDist));
-        if (bestVtx >= 0 && std::abs(bestDz) < maxDzForPrimaryAssignment_ &&
-            std::abs(bestDz) / bestDzE < maxDzSigForPrimaryAssignment_) {
-          vtxIdx = bestVtx;
-          dz = static_cast<float>(bestDz);
-          if (useTrack)
-            dxy = static_cast<float>(matchedTrack->dxy(vertices[bestVtx].position()));
-          ipRelativeToAssignedVertex = true;
-        } else {
-          vtxIdx = -1;
-        }
+        if (scan.secondDzSig2 < std::numeric_limits<double>::max())
+          runnerUpDzSigOut = static_cast<float>(std::sqrt(scan.secondDzSig2));
+      }
+      if (scan.passes(maxDzForPrimaryAssignment_, maxDzSigForPrimaryAssignment_)) {
+        vtxIdx = scan.bestVtx;
+        dz = static_cast<float>(scan.bestDz);
+        if (useTrack)
+          dxy = static_cast<float>(matchedTrack->dxy(vertices[scan.bestVtx].position()));
+        ipRelativeToAssignedVertex = true;
       } else {
-        vtxIdx = -1;  // no usable dz uncertainty
+        vtxIdx = -1;  // outside the window, or no usable dz uncertainty
       }
     }
     // an online vertex index without a vertex in "vertices" (e.g. an invalid vertex dropped in the conversion)
@@ -422,8 +364,6 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     }
 
     // Match charged candidates to reco::Tracks and embed track details.
-    // Reuses the search already performed above (matchedTrackIdx/
-    // matchedTrackMetric/hasConfidentTrackMatch), rather than repeating it.
     if (eligibleForTrackMatch) {
       if (hasConfidentTrackMatch) {
         reco::TrackRef trackRef(trackHandle, matchedTrackIdx);
