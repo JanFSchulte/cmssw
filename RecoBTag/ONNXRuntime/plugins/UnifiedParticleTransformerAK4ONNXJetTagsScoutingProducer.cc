@@ -44,14 +44,6 @@ private:
 
   void produce(edm::Event&, const edm::EventSetup&) override;
 
-  void make_inputs(const btagbtvdeep::UnifiedParticleTransformerAK4Features& features);
-
-  // input groups of the scouting models, in the order of input_names
-  static constexpr std::array<ScoutingUparT::InputFeatures, 4> kInputGroups{{ScoutingUparT::kChargedCandidates,
-                                                                             ScoutingUparT::kNeutralCandidates,
-                                                                             ScoutingUparT::kVertices,
-                                                                             ScoutingUparT::kLostTracks}};
-
   const edm::EDGetTokenT<TagInfoCollection> src_;
   const std::vector<std::string> flav_names_;
   const std::vector<std::string> input_names_;
@@ -70,16 +62,17 @@ UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer::UnifiedParticleTransfo
       input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")),
       output_names_(iConfig.getParameter<std::vector<std::string>>("output_names")),
       extended_inputs_(iConfig.getParameter<bool>("extended_inputs")) {
-  if (input_names_.size() != kInputGroups.size())
+  if (input_names_.size() != ScoutingUparT::kEnd)
     throw cms::Exception("Configuration") << "UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer: expected "
-                                          << kInputGroups.size() << " input_names, got " << input_names_.size();
+                                          << ScoutingUparT::kEnd << " input_names, got " << input_names_.size();
   if (output_names_.size() != 1)
     throw cms::Exception("Configuration")
         << "UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer: expected exactly one output name";
-  for (const auto group : kInputGroups)
+  for (unsigned group = ScoutingUparT::kBegin; group < ScoutingUparT::kEnd; ++group)
     input_shapes_.push_back({1,
                              static_cast<int64_t>(ScoutingUparT::N_AcceptedFeatures.at(group)),
-                             static_cast<int64_t>(ScoutingUparT::nInputFeatures(group, extended_inputs_))});
+                             static_cast<int64_t>(ScoutingUparT::nInputFeatures(
+                                 static_cast<ScoutingUparT::InputFeatures>(group), extended_inputs_))});
   for (const auto& flav_name : flav_names_) {
     produces<JetTagCollection>(flav_name);
   }
@@ -132,7 +125,10 @@ void UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer::produce(edm::Even
     const auto& taginfo = (*tag_infos)[jet_n];
     std::vector<float> outputs(flav_names_.size(), -1.0);
     if (taginfo.features().is_filled) {
-      make_inputs(taginfo.features());
+      data_.clear();
+      for (unsigned group = ScoutingUparT::kBegin; group < ScoutingUparT::kEnd; ++group)
+        data_.push_back(btagbtvdeep::ScoutingUparT_inputs(
+            taginfo.features(), static_cast<ScoutingUparT::InputFeatures>(group), extended_inputs_));
       outputs = globalCache()->run(input_names_, data_, input_shapes_, output_names_, 1)[0];
       if (outputs.size() != flav_names_.size())
         throw cms::Exception("Configuration")
@@ -150,30 +146,6 @@ void UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer::produce(edm::Even
   for (std::size_t flav_n = 0; flav_n < flav_names_.size(); ++flav_n) {
     iEvent.put(std::move(output_tags[flav_n]), flav_names_[flav_n]);
   }
-}
-
-void UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer::make_inputs(
-    const btagbtvdeep::UnifiedParticleTransformerAK4Features& features) {
-  // zero-padded input tensors of fixed size
-  data_.clear();
-  for (const auto& shape : input_shapes_)
-    data_.emplace_back(shape[1] * shape[2], 0);
-
-  const float* start = nullptr;
-  unsigned offset = 0;
-  const auto max_c_pf_n = std::min(features.c_pf_features.size(), std::size_t{ScoutingUparT::n_cpf_accept});
-  const auto max_n_pf_n = std::min(features.n_pf_features.size(), std::size_t{ScoutingUparT::n_npf_accept});
-  const auto max_sv_n = std::min(features.sv_features.size(), std::size_t{ScoutingUparT::n_sv_accept});
-  const auto max_lt_n = std::min(features.lt_features.size(), std::size_t{ScoutingUparT::n_lt_accept});
-
-  ScoutingUparT_tensor_filler(
-      data_, ScoutingUparT::kChargedCandidates, features.c_pf_features, max_c_pf_n, start, offset, extended_inputs_);
-  ScoutingUparT_tensor_filler(
-      data_, ScoutingUparT::kNeutralCandidates, features.n_pf_features, max_n_pf_n, start, offset, extended_inputs_);
-  ScoutingUparT_tensor_filler(
-      data_, ScoutingUparT::kVertices, features.sv_features, max_sv_n, start, offset, extended_inputs_);
-  ScoutingUparT_tensor_filler(
-      data_, ScoutingUparT::kLostTracks, features.lt_features, max_lt_n, start, offset, extended_inputs_);
 }
 
 //define this as a plug-in

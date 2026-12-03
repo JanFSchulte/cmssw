@@ -6,7 +6,6 @@
 #include "FWCore/Framework/interface/makeRefToBaseProdFrom.h"
 
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
-#include "FWCore/Utilities/interface/StreamID.h"
 #include "FWCore/Utilities/interface/Exception.h"
 
 #include "DataFormats/BTauReco/interface/JetTag.h"
@@ -40,18 +39,7 @@ private:
   const bool extended_inputs_;
 
   bool skippedInference_ = false;
-
-  // the scouting models only take 4 real inputs (charged candidates, neutral candidates,
-  // vertices, lost tracks) -- the *4Vec groups defined in ScoutingUparT::InputFeatures are unused,
-  // matching UnifiedParticleTransformerAK4ONNXJetTagsScoutingProducer.cc
-  static const std::vector<ScoutingUparT::InputFeatures> active_features_;
 };
-
-const std::vector<ScoutingUparT::InputFeatures>
-    UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::active_features_{ScoutingUparT::kChargedCandidates,
-                                                                                ScoutingUparT::kNeutralCandidates,
-                                                                                ScoutingUparT::kVertices,
-                                                                                ScoutingUparT::kLostTracks};
 
 UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer(
     const edm::ParameterSet &iConfig)
@@ -60,10 +48,9 @@ UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::UnifiedParticleTransf
       flav_names_(iConfig.getParameter<std::vector<std::string>>("flav_names")),
       input_names_(iConfig.getParameter<std::vector<std::string>>("input_names")),
       extended_inputs_(iConfig.getParameter<bool>("extended_inputs")) {
-  if (input_names_.size() != active_features_.size())
+  if (input_names_.size() != ScoutingUparT::kEnd)
     throw cms::Exception("Configuration") << "UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer: expected "
-                                          << active_features_.size() << " input_names, got " << input_names_.size();
-  // get output names from flav_names
+                                          << ScoutingUparT::kEnd << " input_names, got " << input_names_.size();
   for (const auto &flav_name : flav_names_) {
     produces<JetTagCollection>(flav_name);
   }
@@ -118,34 +105,13 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::acquire(edm::Eve
     return;
   }
 
-  const unsigned int target_n_cpf = ScoutingUparT::n_cpf_accept;
-  const unsigned int target_n_npf = ScoutingUparT::n_npf_accept;
-  const unsigned int target_n_vtx = ScoutingUparT::n_sv_accept;
-  const unsigned int target_n_lt = ScoutingUparT::n_lt_accept;
-  const std::map<ScoutingUparT::InputFeatures, unsigned int> target_n{{ScoutingUparT::kChargedCandidates, target_n_cpf},
-                                                                      {ScoutingUparT::kNeutralCandidates, target_n_npf},
-                                                                      {ScoutingUparT::kVertices, target_n_vtx},
-                                                                      {ScoutingUparT::kLostTracks, target_n_lt}};
-
-  for (const auto ifeature : active_features_) {
-    const auto &group_name = input_names_[ifeature];
-    auto &input = iInput.at(group_name);
-    input.setShape(0, target_n.at(ifeature));
+  for (unsigned group = ScoutingUparT::kBegin; group < ScoutingUparT::kEnd; ++group) {
+    auto &input = iInput.at(input_names_[group]);
+    input.setShape(0, ScoutingUparT::N_AcceptedFeatures.at(group));
     auto tdata = input.allocate<float>(true);
-    for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n) {
-      const auto &taginfo = (*tag_infos)[jet_n];
-      const auto &features = taginfo.features();
-      auto &vdata = (*tdata)[jet_n];
-
-      if (ifeature == ScoutingUparT::kChargedCandidates)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.c_pf_features, target_n_cpf, extended_inputs_);
-      else if (ifeature == ScoutingUparT::kNeutralCandidates)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.n_pf_features, target_n_npf, extended_inputs_);
-      else if (ifeature == ScoutingUparT::kVertices)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.sv_features, target_n_vtx, extended_inputs_);
-      else if (ifeature == ScoutingUparT::kLostTracks)
-        ScoutingUparT_tensor_filler(vdata, ifeature, features.lt_features, target_n_lt, extended_inputs_);
-    }
+    for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n)
+      (*tdata)[jet_n] = btagbtvdeep::ScoutingUparT_inputs(
+          (*tag_infos)[jet_n].features(), static_cast<ScoutingUparT::InputFeatures>(group), extended_inputs_);
     input.toServer(tdata);
   }
 }
@@ -170,31 +136,15 @@ void UnifiedParticleTransformerAK4SonicJetTagsScoutingProducer::produce(edm::Eve
     }
   }
   if (!tag_infos->empty()) {
-    if (!skippedInference_) {
-      const auto &output1 = iOutput.begin()->second;
-      const auto &outputs_from_server = output1.fromServer<float>();
-
-      for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n) {
-        const auto &taginfo = (*tag_infos)[jet_n];
-        const auto &jet_ref = tag_infos->at(jet_n).jet();
-
-        if (taginfo.features().is_filled) {
-          for (std::size_t flav_n = 0; flav_n < flav_names_.size(); flav_n++) {
-            (*(output_tags[flav_n]))[jet_ref] = outputs_from_server[jet_n][flav_n];
-          }
-        } else {
-          for (std::size_t flav_n = 0; flav_n < flav_names_.size(); flav_n++) {
-            (*(output_tags[flav_n]))[jet_ref] = -1.0;
-          }
-        }
-      }
-    } else {
-      for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n) {
-        const auto &jet_ref = tag_infos->at(jet_n).jet();
-        for (std::size_t flav_n = 0; flav_n < flav_names_.size(); flav_n++) {
-          (*(output_tags[flav_n]))[jet_ref] = -1.0;
-        }
-      }
+    // -1 for jets without inference
+    TritonOutput<float> outputs_from_server;
+    if (!skippedInference_)
+      outputs_from_server = iOutput.begin()->second.fromServer<float>();
+    for (unsigned jet_n = 0; jet_n < tag_infos->size(); ++jet_n) {
+      const auto &taginfo = (*tag_infos)[jet_n];
+      const bool inferred = !skippedInference_ && taginfo.features().is_filled;
+      for (std::size_t flav_n = 0; flav_n < flav_names_.size(); flav_n++)
+        (*(output_tags[flav_n]))[taginfo.jet()] = inferred ? outputs_from_server[jet_n][flav_n] : -1.f;
     }
   }
   // put into the event
