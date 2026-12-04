@@ -27,6 +27,10 @@ namespace btagbtvdeep {
     float eta;
     float phi;
     float e;
+    float px;
+    float py;
+    float pz;
+    float dz;
   };
 
 }  // namespace btagbtvdeep

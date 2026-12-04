@@ -50,6 +50,9 @@ namespace btagbtvdeep {
     lt_features.eta = c_pf->eta();
     lt_features.phi = c_pf->phi();
     lt_features.e = c_pf->energy();
+    lt_features.px = c_pf->px();
+    lt_features.py = c_pf->py();
+    lt_features.pz = c_pf->pz();
   }
 
   void packedCandidateToFeatures(const pat::PackedCandidate* c_pf,

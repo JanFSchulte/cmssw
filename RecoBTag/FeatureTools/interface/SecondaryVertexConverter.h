@@ -14,7 +14,8 @@ namespace btagbtvdeep {
                     const reco::Vertex& pv,
                     const reco::Jet& jet,
                     SecondaryVertexFeatures& sv_features,
-                    const bool flip = false);
+                    const bool flip = false,
+                    const bool daughtersHavePuppiWeight = true);
 
 }
 

@@ -109,4 +109,52 @@ namespace UparT {
   }};
 
 }  // namespace UparT
+
+namespace ScoutingUparT {
+
+  // input groups of the scouting models, in the order of their inputs (input_1 ... input_4)
+  enum InputFeatures {
+    kBegin = 0,
+    kChargedCandidates = kBegin,
+    kNeutralCandidates = 1,
+    kVertices = 2,
+    kLostTracks = 3,
+    kEnd = 4
+  };
+
+  inline constexpr unsigned n_cpf_accept = 32;
+  inline constexpr unsigned n_lt_accept = 8;
+  inline constexpr unsigned n_npf_accept = 32;
+  inline constexpr unsigned n_sv_accept = 4;
+
+  // features per candidate of the base feature set (model_v3, model_upartv2)
+  constexpr std::array<unsigned int, kEnd> N_InputFeatures{{
+      27,  // kChargedCandidates
+      11,  // kNeutralCandidates
+      18,  // kVertices
+      21,  // kLostTracks
+  }};
+
+  // features per candidate of the extended feature set: the base features plus the PUPPI weights (charged,
+  // neutral, SV), the charged-candidate eta/phi relative to the jet, the SV charge sum and the lost-track dz and pt
+  constexpr std::array<unsigned int, kEnd> N_InputFeaturesExtended{{
+      30,  // kChargedCandidates
+      12,  // kNeutralCandidates
+      20,  // kVertices
+      23,  // kLostTracks
+  }};
+
+  inline unsigned int nInputFeatures(InputFeatures ifeature, bool extended) {
+    return extended ? N_InputFeaturesExtended.at(ifeature) : N_InputFeatures.at(ifeature);
+  }
+
+  // candidates per jet in the (fixed-size, zero-padded) model inputs
+  constexpr std::array<unsigned int, kEnd> N_AcceptedFeatures{{
+      n_cpf_accept,  // kChargedCandidates
+      n_npf_accept,  // kNeutralCandidates
+      n_sv_accept,   // kVertices
+      n_lt_accept,   // kLostTracks
+  }};
+
+}  // namespace ScoutingUparT
 #endif

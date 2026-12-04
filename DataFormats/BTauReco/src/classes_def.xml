@@ -418,7 +418,8 @@
     <version ClassVersion="3" checksum="386672900"/>
     <version ClassVersion="4" checksum="113477759"/>
   </class>
-  <class name="btagbtvdeep::SecondaryVertexFeatures" ClassVersion="5">
+  <class name="btagbtvdeep::SecondaryVertexFeatures" ClassVersion="6">
+   <version ClassVersion="6" checksum="2765669105"/>
    <version ClassVersion="5" checksum="1869636758"/>
    <version ClassVersion="4" checksum="3987593676"/>
     <version ClassVersion="3" checksum="3610780843"/>
@@ -431,7 +432,8 @@
    <version ClassVersion="4" checksum="3657612864"/>
     <version ClassVersion="3" checksum="938442516"/>
   </class>
-  <class name="btagbtvdeep::ChargedCandidateFeatures" ClassVersion="7">
+  <class name="btagbtvdeep::ChargedCandidateFeatures" ClassVersion="8">
+   <version ClassVersion="8" checksum="1482665802"/>
    <version ClassVersion="7" checksum="2760889180"/>
    <version ClassVersion="6" checksum="3294985591"/>
    <version ClassVersion="5" checksum="3385708923"/>

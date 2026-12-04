@@ -45,6 +45,7 @@ namespace btagbtvdeep {
 
     const float etasign = jet.eta() > 0 ? 1 : -1;
     c_pf_features.etarel = etasign * (c_pf->eta() - jet.eta());
+    c_pf_features.phirel = catch_infs_and_bound(std::fabs(reco::deltaPhi(c_pf->phi(), jet.phi())), 0, -2, 0, -0.5);
 
     c_pf_features.btagPf_trackEtaRel = catch_infs_and_bound(track_info.getTrackEtaRel(), 0, -5, 15);
     c_pf_features.btagPf_trackPtRel = catch_infs_and_bound(track_info.getTrackPtRel(), 0, -1, 4);

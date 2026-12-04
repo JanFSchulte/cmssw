@@ -42,6 +42,12 @@ namespace btagbtvdeep {
   std::vector<float> inputs_UparT(const btagbtvdeep::SecondaryVertexFeatures& sv_features,
                                   UparT::InputFeatures ifeature);
 
+  // Model input of one input group of a jet for the scouting UParT models: the features of the first
+  // ScoutingUparT::N_AcceptedFeatures candidates, zero-padded to that number of candidates.
+  std::vector<float> ScoutingUparT_inputs(const btagbtvdeep::UnifiedParticleTransformerAK4Features& features,
+                                          ScoutingUparT::InputFeatures group,
+                                          bool extended);
+
   template <class parT_features>
   void parT_tensor_filler(cms::Ort::FloatArrays& data,
                           const parT::InputFeatures ifeature,

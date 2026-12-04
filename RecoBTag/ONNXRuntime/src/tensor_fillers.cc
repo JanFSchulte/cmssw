@@ -1,5 +1,11 @@
 #include "RecoBTag/ONNXRuntime/interface/tensor_fillers.h"
 
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+
+#include "FWCore/Utilities/interface/Exception.h"
+
 namespace btagbtvdeep {
 
   void jet_tensor_filler(float*& ptr, const btagbtvdeep::DeepFlavourFeatures& features) {
@@ -330,4 +336,171 @@ namespace btagbtvdeep {
     }
     return inputs;
   }
+
+}  // namespace btagbtvdeep
+
+// features of one candidate, in the order the scouting UParT models take them
+namespace {
+
+  std::vector<float> scoutingUparTCandidateInputs(const btagbtvdeep::ChargedCandidateFeatures& c_pf_features,
+                                                  bool extended) {
+    std::vector<float> inputs;
+    inputs.push_back(c_pf_features.btagPf_trackEtaRel);
+    inputs.push_back(c_pf_features.btagPf_trackPtRel);
+    inputs.push_back(c_pf_features.btagPf_trackPPar);
+    inputs.push_back(c_pf_features.btagPf_trackDeltaR);
+    inputs.push_back(c_pf_features.btagPf_trackPParRatio);
+    inputs.push_back(c_pf_features.btagPf_trackSip2dVal);
+    inputs.push_back(c_pf_features.btagPf_trackSip2dSig);
+    inputs.push_back(c_pf_features.btagPf_trackSip3dVal);
+    inputs.push_back(c_pf_features.btagPf_trackSip3dSig);
+    inputs.push_back(c_pf_features.btagPf_trackJetDistVal);
+    inputs.push_back(c_pf_features.ptrel);
+    inputs.push_back(c_pf_features.drminsv);
+    inputs.push_back(c_pf_features.vtx_ass);
+    inputs.push_back(c_pf_features.chi2);
+    inputs.push_back(c_pf_features.quality);
+    inputs.push_back(c_pf_features.pt);
+    inputs.push_back(c_pf_features.charge);
+    inputs.push_back(c_pf_features.dz);
+    inputs.push_back(c_pf_features.btagPf_trackDecayLen);
+    inputs.push_back(c_pf_features.pdgID);
+    inputs.push_back(c_pf_features.lostInnerHits);
+    inputs.push_back(c_pf_features.numberOfPixelHits);
+    inputs.push_back(c_pf_features.numberOfStripHits);
+    if (extended) {
+      inputs.push_back(c_pf_features.puppiw);
+      // trained on the DeepNtuplizer Cpfcan_etarel, defined like the neutral-candidate etarel (|deta| - 0.5,
+      // clipped to [-2, 0]); ChargedCandidateFeatures::etarel is the signed deta that DeepDoubleX reads
+      inputs.push_back(
+          std::isfinite(c_pf_features.etarel) ? std::clamp(std::fabs(c_pf_features.etarel) - 0.5f, -2.f, 0.f) : -0.5f);
+      inputs.push_back(c_pf_features.phirel);
+    }
+    inputs.push_back(c_pf_features.px);
+    inputs.push_back(c_pf_features.py);
+    inputs.push_back(c_pf_features.pz);
+    inputs.push_back(c_pf_features.e);
+    return inputs;
+  }
+
+  std::vector<float> scoutingUparTCandidateInputs(const btagbtvdeep::NeutralCandidateFeatures& n_pf_features,
+                                                  bool extended) {
+    std::vector<float> inputs;
+    inputs.push_back(n_pf_features.pt);
+    inputs.push_back(n_pf_features.ptrel);
+    inputs.push_back(n_pf_features.etarel);
+    inputs.push_back(n_pf_features.phirel);
+    inputs.push_back(n_pf_features.deltaR);
+    inputs.push_back(n_pf_features.isGamma);
+    inputs.push_back(n_pf_features.drminsv);
+    if (extended)
+      inputs.push_back(n_pf_features.puppiw);
+    inputs.push_back(n_pf_features.px);
+    inputs.push_back(n_pf_features.py);
+    inputs.push_back(n_pf_features.pz);
+    inputs.push_back(n_pf_features.e);
+    return inputs;
+  }
+
+  std::vector<float> scoutingUparTCandidateInputs(const btagbtvdeep::SecondaryVertexFeatures& sv_features,
+                                                  bool extended) {
+    std::vector<float> inputs;
+    inputs.push_back(sv_features.pt);
+    inputs.push_back(sv_features.deltaR);
+    inputs.push_back(sv_features.mass);
+    inputs.push_back(sv_features.ntracks);
+    inputs.push_back(sv_features.etarel);
+    inputs.push_back(sv_features.phirel);
+    inputs.push_back(sv_features.chi2);
+    inputs.push_back(sv_features.normchi2);
+    inputs.push_back(sv_features.dxy);
+    inputs.push_back(sv_features.dxysig);
+    inputs.push_back(sv_features.d3d);
+    inputs.push_back(sv_features.d3dsig);
+    inputs.push_back(sv_features.costhetasvpv);
+    inputs.push_back(sv_features.enratio);
+    if (extended) {
+      inputs.push_back(sv_features.puppiw);
+      inputs.push_back(sv_features.charge_sum);
+    }
+    inputs.push_back(sv_features.px);
+    inputs.push_back(sv_features.py);
+    inputs.push_back(sv_features.pz);
+    inputs.push_back(sv_features.e);
+    return inputs;
+  }
+
+  std::vector<float> scoutingUparTCandidateInputs(const btagbtvdeep::LostTracksFeatures& lt_features, bool extended) {
+    std::vector<float> inputs;
+    inputs.push_back(lt_features.btagPf_trackEtaRel);
+    inputs.push_back(lt_features.btagPf_trackPtRel);
+    inputs.push_back(lt_features.btagPf_trackPPar);
+    inputs.push_back(lt_features.btagPf_trackDeltaR);
+    inputs.push_back(lt_features.btagPf_trackPParRatio);
+    inputs.push_back(lt_features.btagPf_trackSip2dVal);
+    inputs.push_back(lt_features.btagPf_trackSip2dSig);
+    inputs.push_back(lt_features.btagPf_trackSip3dVal);
+    inputs.push_back(lt_features.btagPf_trackSip3dSig);
+    inputs.push_back(lt_features.btagPf_trackJetDistVal);
+    inputs.push_back(lt_features.drminsv);
+    inputs.push_back(lt_features.chi2);
+    inputs.push_back(lt_features.quality);
+    inputs.push_back(lt_features.charge);
+    if (extended) {
+      inputs.push_back(lt_features.dz);
+      inputs.push_back(lt_features.pt);
+    }
+    inputs.push_back(lt_features.lostInnerHits);
+    inputs.push_back(lt_features.numberOfPixelHits);
+    inputs.push_back(lt_features.numberOfStripHits);
+    inputs.push_back(lt_features.px);
+    inputs.push_back(lt_features.py);
+    inputs.push_back(lt_features.pz);
+    inputs.push_back(lt_features.e);
+    return inputs;
+  }
+
+  template <class Features>
+  void appendScoutingUparTInputs(std::vector<float>& inputs,
+                                 const std::vector<Features>& candidates,
+                                 ScoutingUparT::InputFeatures group,
+                                 bool extended) {
+    const unsigned int n_accept = ScoutingUparT::N_AcceptedFeatures.at(group);
+    const unsigned int n_features = ScoutingUparT::nInputFeatures(group, extended);
+    inputs.reserve(n_accept * n_features);
+    for (unsigned int i = 0; i < std::min<std::size_t>(candidates.size(), n_accept); ++i) {
+      const auto candidate_inputs = scoutingUparTCandidateInputs(candidates[i], extended);
+      assert(candidate_inputs.size() == n_features);
+      inputs.insert(inputs.end(), candidate_inputs.begin(), candidate_inputs.end());
+    }
+    inputs.resize(n_accept * n_features, 0.f);  // zero padding
+  }
+
+}  // namespace
+
+namespace btagbtvdeep {
+
+  std::vector<float> ScoutingUparT_inputs(const btagbtvdeep::UnifiedParticleTransformerAK4Features& features,
+                                          ScoutingUparT::InputFeatures group,
+                                          bool extended) {
+    std::vector<float> inputs;
+    switch (group) {
+      case ScoutingUparT::kChargedCandidates:
+        appendScoutingUparTInputs(inputs, features.c_pf_features, group, extended);
+        break;
+      case ScoutingUparT::kNeutralCandidates:
+        appendScoutingUparTInputs(inputs, features.n_pf_features, group, extended);
+        break;
+      case ScoutingUparT::kVertices:
+        appendScoutingUparTInputs(inputs, features.sv_features, group, extended);
+        break;
+      case ScoutingUparT::kLostTracks:
+        appendScoutingUparTInputs(inputs, features.lt_features, group, extended);
+        break;
+      default:
+        throw cms::Exception("LogicError") << "ScoutingUparT_inputs: unknown input group " << group;
+    }
+    return inputs;
+  }
+
 }  // namespace btagbtvdeep

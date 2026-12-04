@@ -22,6 +22,8 @@ namespace btagbtvdeep {
     lt_features.numberOfPixelHits = catch_infs(c_pf->numberOfPixelHits(), -1);
     lt_features.numberOfStripHits = catch_infs(c_pf->stripLayersWithMeasurement(), -1);
 
+    lt_features.dz = c_pf->dz();
+
     // if PackedCandidate does not have TrackDetails this gives an Exception
     // because unpackCovariance might be called for pseudoTrack/bestTrack
     if (c_pf->hasTrackDetails()) {
@@ -55,6 +57,8 @@ namespace btagbtvdeep {
     const auto& pseudo_track = (c_pf->bestTrack()) ? *c_pf->bestTrack() : reco::Track();
     lt_features.chi2 = catch_infs_and_bound(std::floor(pseudo_track.normalizedChi2()), 300, -1, 300);
     lt_features.quality = quality_from_pfcand(*c_pf);
+    // as pat::PackedCandidate::dz(): with respect to the associated vertex
+    lt_features.dz = (c_pf->bestTrack() && pv.isNonnull()) ? pseudo_track.dz(pv->position()) : 0.f;
   }
 
 }  // namespace btagbtvdeep
