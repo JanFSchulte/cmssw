@@ -90,6 +90,24 @@ Run3ScoutingParticleToPackedCandidateProducer::Run3ScoutingParticleToPackedCandi
   produces<edm::Association<pat::PackedCandidateCollection>>();
   produces<edm::ValueMap<int>>("vtxass");
   produces<CandToVertex>("vtxass");
+  // Index of each surviving candidate in the INPUT Run3ScoutingParticle
+  // collection ("src"). Lets any two producer instances that share the same
+  // "src" (e.g. this instance and a CHS-filtering or vertex-association
+  // variant clone) match up candidates by physical-particle identity even
+  // when one instance drops or reorders relative to the other -- see
+  // ScoutingPuppiWeightedPackedCandidateProducer.cc, which needs this to
+  // embed a PUPPI weight (computed against one instance's recoCands) into a
+  // DIFFERENT instance's candidates (e.g. the CHS subset) correctly.
+  produces<edm::ValueMap<int>>("origIdx");
+  // Results of the dz scan of the improved vertex association (NaN for neutrals, without the improved
+  // association, or without a usable dz uncertainty), independent of whether the dz window is passed:
+  // dz and dz significance to the nearest vertex, dz significance to the second-nearest vertex and to vertex 0.
+  // dzSigToVertex0 - dzSigToPV tells how close the call against the leading vertex was (used by the PUPPI
+  // rescue of candidates associated to a pileup vertex).
+  produces<edm::ValueMap<float>>("dzToPV");
+  produces<edm::ValueMap<float>>("dzSigToPV");
+  produces<edm::ValueMap<float>>("runnerUpDzSig");
+  produces<edm::ValueMap<float>>("dzSigToVertex0");
 }
 
 void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSetup) {
@@ -136,7 +154,12 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   std::vector<int> mapping;
   mapping.reserve(particles.size());
   std::vector<int> vtx_ass;
+  std::vector<int> origIdxVector;
   std::vector<int> pfToPVVector;
+  std::vector<float> dzToPVVector;
+  std::vector<float> dzSigToPVVector;
+  std::vector<float> runnerUpDzSigVector;
+  std::vector<float> dzSigToVertex0Vector;
 
   for (unsigned int ic = 0, nc = particles.size(); ic < nc; ++ic) {
     const auto& particle = particles[ic];
@@ -235,6 +258,10 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     // true once dz (and, with a track match, dxy) is recomputed against the
     // assigned vertex below; until then both refer to the online vertex 0
     bool ipRelativeToAssignedVertex = false;
+    float dzToPVOut = std::numeric_limits<float>::quiet_NaN();
+    float dzSigToPVOut = std::numeric_limits<float>::quiet_NaN();
+    float runnerUpDzSigOut = std::numeric_limits<float>::quiet_NaN();
+    float dzSigToVertex0Out = std::numeric_limits<float>::quiet_NaN();
 
     if (useImprovedVertexAssociation_ && charge != 0 && trkPt > 0 && !vertices.empty()) {
       // particle.vertex() is unreliable for charged candidates: at HLT it comes from a position match of the
@@ -244,6 +271,15 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
       const bool useTrack = useTrackMatchedVertexAssociation_ && hasConfidentTrackMatch;
       const reco::Track* matchedTrack = useTrack ? &tracks[matchedTrackIdx] : nullptr;
       const auto scan = scoutingvtx::scanVertices(particle, matchedTrack, vertices, dzReferenceZ);
+      if (scan.valid) {
+        dzSigToVertex0Out = static_cast<float>(scan.dzSigToVertex0);
+        if (scan.bestVtx >= 0) {
+          dzToPVOut = static_cast<float>(scan.bestDz);
+          dzSigToPVOut = static_cast<float>(std::sqrt(scan.bestDzSig2));
+        }
+        if (scan.secondDzSig2 < std::numeric_limits<double>::max())
+          runnerUpDzSigOut = static_cast<float>(std::sqrt(scan.secondDzSig2));
+      }
       if (scan.passes(maxDzForPrimaryAssignment_, maxDzSigForPrimaryAssignment_)) {
         vtxIdx = scan.bestVtx;
         dz = static_cast<float>(scan.bestDz);
@@ -266,6 +302,10 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     }
 
     pfToPVVector.push_back(vtxIdx);
+    dzToPVVector.push_back(dzToPVOut);
+    dzSigToPVVector.push_back(dzSigToPVOut);
+    runnerUpDzSigVector.push_back(runnerUpDzSigOut);
+    dzSigToVertex0Vector.push_back(dzSigToVertex0Out);
 
     reco::VertexRef::key_type pvKey = 0;
     if (vtxIdx >= 0 && static_cast<size_t>(vtxIdx) < vertices.size()) {
@@ -340,6 +380,7 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
     outputReco->push_back(pfCand);
     output->push_back(cand);
     vtx_ass.push_back(cand.pvAssociationQuality());
+    origIdxVector.push_back(static_cast<int>(ic));
   }
 
   auto pfHandle = iEvent.put(std::move(outputReco), "recoCands");
@@ -353,6 +394,12 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   pf2pcFiller.fill();
   iEvent.put(std::move(pf2pc));
 
+  std::unique_ptr<edm::ValueMap<int>> origIdx_VM(new edm::ValueMap<int>());
+  edm::ValueMap<int>::Filler filler_origIdx(*origIdx_VM);
+  filler_origIdx.insert(pfHandle, origIdxVector.begin(), origIdxVector.end());
+  filler_origIdx.fill();
+  iEvent.put(std::move(origIdx_VM), "origIdx");
+
   std::unique_ptr<edm::ValueMap<int>> vtx_ass_VM(new edm::ValueMap<int>());
   edm::ValueMap<int>::Filler filler_vtx_ass(*vtx_ass_VM);
   filler_vtx_ass.insert(pfHandle, vtx_ass.begin(), vtx_ass.end());
@@ -364,6 +411,30 @@ void Run3ScoutingParticleToPackedCandidateProducer::produce(edm::Event& iEvent, 
   cand2VertexFiller.insert(pfHandle, pfToPVVector.begin(), pfToPVVector.end());
   cand2VertexFiller.fill();
   iEvent.put(std::move(pfCandToOriginalVertexOutput), "vtxass");
+
+  std::unique_ptr<edm::ValueMap<float>> dzToPV_VM(new edm::ValueMap<float>());
+  edm::ValueMap<float>::Filler filler_dzToPV(*dzToPV_VM);
+  filler_dzToPV.insert(pfHandle, dzToPVVector.begin(), dzToPVVector.end());
+  filler_dzToPV.fill();
+  iEvent.put(std::move(dzToPV_VM), "dzToPV");
+
+  std::unique_ptr<edm::ValueMap<float>> dzSigToPV_VM(new edm::ValueMap<float>());
+  edm::ValueMap<float>::Filler filler_dzSigToPV(*dzSigToPV_VM);
+  filler_dzSigToPV.insert(pfHandle, dzSigToPVVector.begin(), dzSigToPVVector.end());
+  filler_dzSigToPV.fill();
+  iEvent.put(std::move(dzSigToPV_VM), "dzSigToPV");
+
+  std::unique_ptr<edm::ValueMap<float>> runnerUpDzSig_VM(new edm::ValueMap<float>());
+  edm::ValueMap<float>::Filler filler_runnerUpDzSig(*runnerUpDzSig_VM);
+  filler_runnerUpDzSig.insert(pfHandle, runnerUpDzSigVector.begin(), runnerUpDzSigVector.end());
+  filler_runnerUpDzSig.fill();
+  iEvent.put(std::move(runnerUpDzSig_VM), "runnerUpDzSig");
+
+  auto dzSigToVertex0_VM = std::make_unique<edm::ValueMap<float>>();
+  edm::ValueMap<float>::Filler filler_dzSigToVertex0(*dzSigToVertex0_VM);
+  filler_dzSigToVertex0.insert(pfHandle, dzSigToVertex0Vector.begin(), dzSigToVertex0Vector.end());
+  filler_dzSigToVertex0.fill();
+  iEvent.put(std::move(dzSigToVertex0_VM), "dzSigToVertex0");
 }
 
 void Run3ScoutingParticleToPackedCandidateProducer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) {

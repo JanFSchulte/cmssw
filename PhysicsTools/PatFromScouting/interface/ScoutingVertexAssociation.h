@@ -65,6 +65,8 @@ namespace scoutingvtx {
     double bestDz = 0.;
     double bestDzError = 0.;
     double bestDzSig2 = std::numeric_limits<double>::max();
+    double secondDzSig2 = std::numeric_limits<double>::max();
+    double dzSigToVertex0 = std::numeric_limits<double>::quiet_NaN();
 
     // dz/dz-significance window of CommonTools/RecoAlgos/PrimaryVertexAssignment
     bool passes(double maxDz, double maxDzSig) const {
@@ -91,11 +93,16 @@ namespace scoutingvtx {
       const double dzI = track ? track->dz(position) : dz - (position.z() - dzReferenceZ);
       const double dzE = std::hypot(dzError, static_cast<double>(vertices[iv].zError()));
       const double dist = (dzI / dzE) * (dzI / dzE);
+      if (iv == 0)
+        scan.dzSigToVertex0 = std::sqrt(dist);
       if (dist < scan.bestDzSig2) {
+        scan.secondDzSig2 = scan.bestDzSig2;
         scan.bestDzSig2 = dist;
         scan.bestVtx = static_cast<int>(iv);
         scan.bestDz = dzI;
         scan.bestDzError = dzE;
+      } else if (dist < scan.secondDzSig2) {
+        scan.secondDzSig2 = dist;
       }
     }
     return scan;

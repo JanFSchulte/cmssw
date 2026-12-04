@@ -710,9 +710,10 @@ def customizeForScoutingSortedPrimaryVertices(process, pName):
     physics-object score: anti-kT 0.4 track-jet pT^2, lepton pT^2, track MET)
     and make the re-sorted collection THE primary-vertex collection of the
     process, so that vertex 0 is the hard scatter for every consumer: the
-    plain and CHS candidates (vertex association, fromPV, dz), lost tracks,
-    secondary vertices and V0s, all jets with their JEC/track association and
-    taggers, the pileup table, and analyzers such as the DeepNtuplizer.
+    plain, CHS and PUPPI candidates (vertex association, fromPV, dz), lost
+    tracks, secondary vertices and V0s, all jets with their JEC/track
+    association and taggers, the PUPPI weights and PUPPI MET, the pileup
+    table, and analyzers such as the DeepNtuplizer.
 
     The sorted collection takes over the label offlineSlimmedPrimaryVertices
     and the online one moves to ONLINE_PRIMARY_VERTICES, so every module reads
@@ -825,6 +826,10 @@ def customiseScoutingNanoDerived(process, pName):
 
         process.scoutingPFJetReclusterCHS2MCTableTask = cms.Task(process.scoutingPFJetReclusterCHS2MCTask, process.scoutingPFJetReclusterCHS2MCTable, process.scoutingPFJetReclusterCHS2GenPartIdxTable)
         process.scoutingNanoSequence.associate(process.scoutingPFJetReclusterCHS2MCTableTask)
+
+    # scouting PUPPI jets, MET and the PUPPI-weighted candidates
+    from PhysicsTools.PatFromScouting.scoutingPuppi_cff import customiseScoutingNanoDerivedPuppi
+    process = customiseScoutingNanoDerivedPuppi(process, pName)
 
     _sortPrimaryVertices(process, pName)
     return process
