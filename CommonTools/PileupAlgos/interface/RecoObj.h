@@ -20,7 +20,8 @@ public:
         expChi2(0),
         dZ(0),
         d0(0),
-        charge(0) {}
+        charge(0),
+        puTierRescueWeight(0) {}
   ~RecoObj() {}
 
   float pt, eta, phi, m, rapidity;  // kinematics
@@ -36,5 +37,8 @@ public:
   float dZ;
   float d0;
   int charge;
+  // for candidates associated to a pileup vertex (id==2): fraction in [0,1] of the regular PUPPI weight they
+  // get instead of 0 (see PuppiProducer's usePUTierRescue)
+  float puTierRescueWeight;
 };
 #endif

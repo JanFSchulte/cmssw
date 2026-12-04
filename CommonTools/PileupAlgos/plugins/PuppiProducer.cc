@@ -19,6 +19,10 @@
 #include "FWCore/Framework/interface/stream/EDProducer.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 
+#include "FWCore/Utilities/interface/Exception.h"
+
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 // ------------------------------------------------------------------------------------------
@@ -44,6 +48,9 @@ private:
   edm::EDGetTokenT<VertexCollection> tokenVertices_;
   edm::EDGetTokenT<CandToVertex> tokenVertexAssociation_;
   edm::EDGetTokenT<edm::ValueMap<int>> tokenVertexAssociationQuality_;
+  edm::EDGetTokenT<edm::ValueMap<int>> tokenPUTierRescueSvIdx_;
+  edm::EDGetTokenT<edm::ValueMap<float>> tokenPUTierRescueDzSigToPV_;
+  edm::EDGetTokenT<edm::ValueMap<float>> tokenPUTierRescueDzSigToVertex0_;
   edm::EDGetTokenT<PuppiContainer> tokenPuppiContainer_;
   edm::EDGetTokenT<PFOutputCollection> tokenPuppiCandidates_;
   edm::EDGetTokenT<PackedOutputCollection> tokenPackedPuppiCandidates_;
@@ -72,6 +79,8 @@ private:
   double fDZCut;
   double fEtaMinUseDZ;
   double fPtMaxCharged;
+  double fPtMaxChargedPUTier;
+  double fPtMaxChargedUnassociated;
   double fEtaMaxCharged;
   double fPtMaxPhotons;
   double fEtaMaxPhotons;
@@ -84,6 +93,8 @@ private:
   int fVtxNdofCut;
   double fVtxZCut;
   bool fUsePUProxyValue;
+  bool fUsePUTierRescue;
+  double fPUTierRescueMarginCap;
   PuppiContainer fPuppiContainer;
 };
 
@@ -98,6 +109,8 @@ PuppiProducer::PuppiProducer(const edm::ParameterSet& iConfig) : fPuppiContainer
   fDZCut = iConfig.getParameter<double>("DeltaZCut");
   fEtaMinUseDZ = iConfig.getParameter<double>("EtaMinUseDeltaZ");
   fPtMaxCharged = iConfig.getParameter<double>("PtMaxCharged");
+  fPtMaxChargedPUTier = iConfig.getParameter<double>("PtMaxChargedPUTier");
+  fPtMaxChargedUnassociated = iConfig.getParameter<double>("PtMaxChargedUnassociated");
   fEtaMaxCharged = iConfig.getParameter<double>("EtaMaxCharged");
   fPtMaxPhotons = iConfig.getParameter<double>("PtMaxPhotons");
   fEtaMaxPhotons = iConfig.getParameter<double>("EtaMaxPhotons");
@@ -118,6 +131,23 @@ PuppiProducer::PuppiProducer(const edm::ParameterSet& iConfig) : fPuppiContainer
     tokenVertexAssociation_ = consumes<CandToVertex>(iConfig.getParameter<edm::InputTag>("vertexAssociation"));
     tokenVertexAssociationQuality_ =
         consumes<edm::ValueMap<int>>(iConfig.getParameter<edm::InputTag>("vertexAssociation"));
+  }
+
+  // Optional rescue of charged candidates associated to a pileup vertex (id==2): their weight is blended
+  // towards the regular PUPPI weight with a per-candidate factor (RecoObj::puTierRescueWeight) from two
+  // ValueMaps keyed to candName: the index of the secondary vertex the candidate belongs to (svIdx >= 0:
+  // factor 1), and the dz significances to the associated vertex and to the leading vertex (a close call
+  // between the two gives a factor up to 1). Only used with useVertexAssociation.
+  fUsePUTierRescue = iConfig.getParameter<bool>("usePUTierRescue");
+  fPUTierRescueMarginCap = iConfig.getParameter<double>("puTierRescueMarginCap");
+  if (fUseVertexAssociation && fUsePUTierRescue) {
+    if (!(fPUTierRescueMarginCap > 0))
+      throw cms::Exception("Configuration") << "PuppiProducer: puTierRescueMarginCap must be positive";
+    tokenPUTierRescueSvIdx_ = consumes<edm::ValueMap<int>>(iConfig.getParameter<edm::InputTag>("puTierRescueSvIdx"));
+    tokenPUTierRescueDzSigToPV_ =
+        consumes<edm::ValueMap<float>>(iConfig.getParameter<edm::InputTag>("puTierRescueDzSigToPV"));
+    tokenPUTierRescueDzSigToVertex0_ =
+        consumes<edm::ValueMap<float>>(iConfig.getParameter<edm::InputTag>("puTierRescueDzSigToVertex0"));
   }
 
   fUsePUProxyValue = iConfig.getParameter<bool>("usePUProxyValue");
@@ -161,6 +191,15 @@ void PuppiProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSetup) {
   if ((fUseVertexAssociation) && (!fUseExistingWeights)) {
     associatedPV = iEvent.get(tokenVertexAssociation_);
     associationQuality = iEvent.get(tokenVertexAssociationQuality_);
+  }
+
+  edm::ValueMap<int> puTierRescueSvIdx;
+  edm::ValueMap<float> puTierRescueDzSigToPV;
+  edm::ValueMap<float> puTierRescueDzSigToVertex0;
+  if (fUseVertexAssociation && fUsePUTierRescue && !fUseExistingWeights) {
+    puTierRescueSvIdx = iEvent.get(tokenPUTierRescueSvIdx_);
+    puTierRescueDzSigToPV = iEvent.get(tokenPUTierRescueDzSigToPV_);
+    puTierRescueDzSigToVertex0 = iEvent.get(tokenPUTierRescueDzSigToVertex0_);
   }
 
   double puProxyValue = 0.;
@@ -210,10 +249,27 @@ void PuppiProducer::produce(edm::Event& iEvent, const edm::EventSetup& iSetup) {
           pReco.id = 3;
         else if (closestVtx != nullptr && pVtxId == 0)
           pReco.id = 1;  // Associated to main vertex
-        else if (closestVtx != nullptr && pVtxId > 0)
+        else if (closestVtx != nullptr && pVtxId > 0) {
           pReco.id = 2;  // Associated to PU
-        else
+          // optionally treat as leading vertex above a pT threshold (protection against vertex splitting)
+          if ((fPtMaxChargedPUTier > 0) && (pReco.pt > fPtMaxChargedPUTier))
+            pReco.id = 1;
+          else if (fUsePUTierRescue) {
+            const reco::CandidatePtr candPtr(hPFProduct, iCand);
+            const float svRescue = (puTierRescueSvIdx[candPtr] >= 0) ? 1.f : 0.f;
+            // how much less compatible the leading vertex is than the associated one
+            const float margin = puTierRescueDzSigToVertex0[candPtr] - puTierRescueDzSigToPV[candPtr];
+            float marginRescue = 0.f;
+            if (!std::isnan(margin))
+              marginRescue = std::clamp(1.f - static_cast<float>(margin / fPUTierRescueMarginCap), 0.f, 1.f);
+            pReco.puTierRescueWeight = std::max(svRescue, marginRescue);
+          }
+        } else {
           pReco.id = 0;  // Unassociated
+          // optionally treat as leading vertex above a pT threshold
+          if ((fPtMaxChargedUnassociated > 0) && (pReco.pt > fPtMaxChargedUnassociated))
+            pReco.id = 1;
+        }
       } else if (lPack == nullptr) {
         const reco::PFCandidate* pPF = dynamic_cast<const reco::PFCandidate*>(&aPF);
         double curdz = 9999;
@@ -497,6 +553,14 @@ void PuppiProducer::fillDescriptions(edm::ConfigurationDescriptions& description
   desc.add<double>("DeltaZCut", 0.3);
   desc.add<double>("EtaMinUseDeltaZ", 0.);
   desc.add<double>("PtMaxCharged", -1.);
+  desc.add<double>("PtMaxChargedPUTier", -1.)
+      ->setComment(
+          "useVertexAssociation only: candidates associated to a pileup vertex above this pT are treated "
+          "as associated to the leading vertex (-1: off)");
+  desc.add<double>("PtMaxChargedUnassociated", -1.)
+      ->setComment(
+          "useVertexAssociation only: unassociated charged candidates above this pT are treated as "
+          "associated to the leading vertex (-1: off)");
   desc.add<double>("EtaMaxCharged", 99999.);
   desc.add<double>("PtMaxPhotons", -1.);
   desc.add<double>("EtaMaxPhotons", 2.5);
@@ -515,6 +579,11 @@ void PuppiProducer::fillDescriptions(edm::ConfigurationDescriptions& description
   desc.add<bool>("useVertexAssociation", false);
   desc.add<int>("vertexAssociationQuality", 0);
   desc.add<edm::InputTag>("vertexAssociation", edm::InputTag(""));
+  desc.add<bool>("usePUTierRescue", false);
+  desc.add<double>("puTierRescueMarginCap", 5.0);
+  desc.add<edm::InputTag>("puTierRescueSvIdx", edm::InputTag(""));
+  desc.add<edm::InputTag>("puTierRescueDzSigToPV", edm::InputTag(""));
+  desc.add<edm::InputTag>("puTierRescueDzSigToVertex0", edm::InputTag(""));
   desc.add<bool>("applyCHS", true);
   desc.add<bool>("invertPuppi", false);
   desc.add<bool>("useExp", false);
